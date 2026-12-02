@@ -149,7 +149,7 @@ function QuotesContent() {
         productId: i.productId,
         channel: i.channel,
         quantity: i.quantity,
-        unitPrice: i.unitPrice,
+        unitPrice: Number(i.unitPrice),
         docLabel: i.docLabel ?? undefined,
         docDetail: i.docDetail ?? undefined,
         docOptions: i.docOptions ?? [],

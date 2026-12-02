@@ -147,7 +147,7 @@ export class QuoteService {
         },
         items,
       );
-      return { ...q, customer: q.customer, itemCount: q.items.length, totals };
+      return { ...q, items, customer: q.customer, itemCount: q.items.length, totals };
     });
     return buildPaginatedResponse(data, total, page, limit);
   }
