@@ -288,6 +288,8 @@ function MovementsTab({ lineId, config, onChanged }: { lineId: string; config: C
 
   const [editing, setEditing] = useState<CashMovement | "new" | null>(null);
   const [deleting, setDeleting] = useState<CashMovement | null>(null);
+  const [settling, setSettling] = useState<{ movement: CashMovement; method: string } | null>(null);
+  const [settleSaving, setSettleSaving] = useState(false);
   const [receiptUrl, setReceiptUrl] = useState<string | null>(null);
 
   const openReceipt = async (id: string) => {
@@ -344,18 +346,26 @@ function MovementsTab({ lineId, config, onChanged }: { lineId: string; config: C
     onChanged();
   };
 
-  const settle = async (m: CashMovement) => {
-    // Sin medio de pago no se puede saber de qué caja sale: se abre la edición para elegirlo.
-    if (!m.paymentMethod) {
-      setEditing({ ...m, status: "SETTLED" });
-      return;
-    }
+  // Al marcar como cobrado / pagado siempre se pregunta con qué medio (Efectivo, Transferencia, etc.),
+  // preseleccionando el que ya tenga el movimiento.
+  const settle = (m: CashMovement) => {
+    setSettling({ movement: m, method: m.paymentMethod ?? "" });
+  };
+
+  const confirmSettle = async () => {
+    if (!settling) return;
+    if (!settling.method) return toast.error("Elegí el medio de pago");
+    const { movement: m, method } = settling;
+    setSettleSaving(true);
     try {
-      await apiClient.updateCashMovement(m.id, { status: "SETTLED" });
+      await apiClient.updateCashMovement(m.id, { status: "SETTLED", paymentMethod: method });
       toast.success(m.type === "INCOME" ? "Marcado como cobrado" : "Marcado como pagado");
+      setSettling(null);
       changed();
     } catch {
       toast.error("Error al actualizar el movimiento");
+    } finally {
+      setSettleSaving(false);
     }
   };
 
@@ -377,7 +387,7 @@ function MovementsTab({ lineId, config, onChanged }: { lineId: string; config: C
   const actions = (m: CashMovement) => (
     <div style={{ display: "flex", gap: 6 }}>
       {m.status === "PENDING" && (
-        <button className="pc-btn pc-btn--ghost pc-btn--sm" title="Marcar como cobrado / pagado" onClick={() => void settle(m)}>
+        <button className="pc-btn pc-btn--ghost pc-btn--sm" title="Marcar como cobrado / pagado" onClick={() => settle(m)}>
           <Check size={14} />
         </button>
       )}
@@ -553,6 +563,36 @@ function MovementsTab({ lineId, config, onChanged }: { lineId: string; config: C
             <div className="ha-modal__body" style={{ textAlign: "center" }}>
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img src={receiptUrl} alt="Ticket" style={{ maxWidth: "100%", maxHeight: "75vh" }} />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {settling && (
+        <div className="ha-dialog-back" onClick={() => setSettling(null)}>
+          <div className="ha-dialog" onClick={(e) => e.stopPropagation()}>
+            <div className="ha-dialog__head">
+              <h3 className="ha-dialog__title">{settling.movement.type === "INCOME" ? "Marcar como cobrado" : "Marcar como pagado"}</h3>
+              <p className="ha-dialog__sub">
+                <strong>{settling.movement.description}</strong> ({formatCurrency(settling.movement.amount)}). ¿Con qué se {settling.movement.type === "INCOME" ? "cobró" : "pagó"}?
+              </p>
+              <select
+                className="ha-select"
+                style={{ marginTop: 12, width: "100%" }}
+                value={settling.method}
+                onChange={(e) => setSettling({ ...settling, method: e.target.value })}
+              >
+                <option value="">Elegí el medio de pago</option>
+                {config.paymentMethods.map((m) => (
+                  <option key={m} value={m}>{m}</option>
+                ))}
+              </select>
+            </div>
+            <div className="ha-dialog__foot">
+              <button className="ha-btn ha-btn--secondary" onClick={() => setSettling(null)}>Cancelar</button>
+              <button className="ha-btn ha-btn--primary" disabled={settleSaving} onClick={() => void confirmSettle()}>
+                {settleSaving ? "Guardando…" : "Confirmar"}
+              </button>
             </div>
           </div>
         </div>
