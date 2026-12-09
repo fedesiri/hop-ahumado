@@ -152,6 +152,23 @@ export class NotificationsService {
     void this.ingest("stock.atypical_movement", payload);
   }
 
+  @OnEvent("price_sync.completed")
+  handlePriceSync(report: {
+    dryRun: boolean;
+    aborted: string | null;
+    applied: number;
+    errors: string[];
+    changes: Array<{ productName: string; oldPrice: number | null; newPrice: number }>;
+  }): void {
+    void this.ingest("price_sync.completed", {
+      dryRun: report.dryRun,
+      aborted: report.aborted,
+      applied: report.applied,
+      errorCount: report.errors.length,
+      changes: report.changes,
+    });
+  }
+
   @OnEvent("crm.followup_due")
   handleFollowupDue(payload: CrmFollowupPayload): void {
     void this.ingest("crm.followup_due", payload);

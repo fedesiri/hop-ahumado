@@ -228,7 +228,7 @@ export class PriceService {
   }
 
   /** Archiva el precio y crea uno nuevo con la misma lista (`description`) y producto. */
-  async replace(id: string, dto: ReplacePriceDto) {
+  async replace(id: string, dto: ReplacePriceDto, opts: { skipCostingRecalc?: boolean } = {}) {
     const target = await this.prisma.price.findUnique({ where: { id } });
     if (!target) {
       throw new NotFoundException(`Precio con id "${id}" no encontrado`);
@@ -262,7 +262,8 @@ export class PriceService {
       if (fabrica) await this.syncCostFromFabrica(tx, existing.productId, dto.value);
       return row;
     });
-    if (fabrica) await this.notifyCostingInputsChanged();
+    // Con skipCostingRecalc quien llama (ej. price-sync) dispara el recálculo una sola vez al final de un lote.
+    if (fabrica && !opts.skipCostingRecalc) await this.notifyCostingInputsChanged();
     return replaced;
   }
 
