@@ -5,7 +5,15 @@
  * 3) Emitir el evento de dominio desde el módulo origen
  */
 
-export type NotificationEntityType = "product" | "customer_profile" | "stock";
+export type NotificationEntityType = "product" | "customer_profile" | "stock" | "price_sync";
+
+export type PriceSyncPayload = {
+  dryRun: boolean;
+  aborted: string | null;
+  applied: number;
+  errorCount: number;
+  changes: Array<{ productName: string; oldPrice: number | null; newPrice: number }>;
+};
 
 export type CatalogEntry = {
   /** Ventana anti-spam por entidad y tipo de evento (horas). */
@@ -59,6 +67,24 @@ export type CustomerLapsedPayload = {
 const as = <T>(p: unknown) => p as T;
 
 export const NOTIFICATION_CATALOG: Record<string, CatalogEntry> = {
+  "price_sync.completed": {
+    dedupeHours: 0,
+    messageTemplate: (p: unknown) => {
+      const x = as<PriceSyncPayload>(p);
+      if (x.aborted) return `Sync de precios Bierlife: revisar. ${x.aborted}`;
+      const fmt = (n: number | null) => (n == null ? "—" : `$${n.toLocaleString("es-AR")}`);
+      const head = x.changes
+        .slice(0, 5)
+        .map((c) => `${c.productName} ${fmt(c.oldPrice)} → ${fmt(c.newPrice)}`)
+        .join("; ");
+      const more = x.changes.length > 5 ? ` y ${x.changes.length - 5} más` : "";
+      const prefix = x.dryRun ? "[Simulacro] " : "";
+      const errs = x.errorCount > 0 ? ` (${x.errorCount} con error)` : "";
+      return `${prefix}Precios Bierlife actualizados: ${x.changes.length} cambio(s)${errs}. ${head}${more}`;
+    },
+    resolveEntity: () => ({ entityType: "price_sync" as const, entityId: "bierlife" }),
+  },
+
   "stock.low": {
     dedupeHours: 24,
     messageTemplate: (p: unknown) => {

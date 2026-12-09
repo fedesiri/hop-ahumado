@@ -72,7 +72,7 @@ jobs:
             --platform managed \
             --allow-unauthenticated \
             --set-secrets "DATABASE_URL=DATABASE_URL:latest" \
-            --set-env-vars "NODE_ENV=production,CORS_ORIGIN=${{ env.CORS_ORIGIN }},FIREBASE_STORAGE_BUCKET=${{ env.FIREBASE_STORAGE_BUCKET }}" \
+            --set-env-vars "NODE_ENV=production,CORS_ORIGIN=${{ env.CORS_ORIGIN }},FIREBASE_STORAGE_BUCKET=${{ env.FIREBASE_STORAGE_BUCKET }},PRICE_SYNC_ENABLED=true" \
             --network default \
             --subnet default \
             --vpc-egress private-ranges-only \

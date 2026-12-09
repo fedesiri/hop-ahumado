@@ -28,6 +28,7 @@ import { OperationalParametersModule } from "./operational-parameters/operationa
 import { OrderModule } from "./order/order.module";
 import { PriceListTemplateModule } from "./price-list-template/price-list-template.module";
 import { PriceModule } from "./price/price.module";
+import { PriceSyncModule } from "./price-sync/price-sync.module";
 import { PrismaModule } from "./prisma/prisma.module";
 import { ProductModule } from "./product/product.module";
 import { ProductionModule } from "./production/production.module";
@@ -88,6 +89,7 @@ import { UserModule } from "./user/user.module";
     DistributorSuggestedOrderModule,
     OrderModule,
     PriceModule,
+    PriceSyncModule,
     PriceListTemplateModule,
     CostModule,
     ExpenseModule,
