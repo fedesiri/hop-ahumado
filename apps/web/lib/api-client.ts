@@ -752,6 +752,9 @@ export class ApiClient {
     halfLiterTargetBoxes?: number;
     unitsPerBox?: number;
     categoryName?: string;
+    mode?: "targets" | "sales";
+    salesDays?: number;
+    salesCoveragePct?: number;
   }): Promise<DistributorSuggestedOrderResponse> {
     return this.request<DistributorSuggestedOrderResponse>(
       `/distributor-suggested-order${this.buildParams({
@@ -759,6 +762,9 @@ export class ApiClient {
         halfLiterTargetBoxes: params?.halfLiterTargetBoxes,
         unitsPerBox: params?.unitsPerBox,
         categoryName: params?.categoryName,
+        mode: params?.mode,
+        salesDays: params?.salesDays,
+        salesCoveragePct: params?.salesCoveragePct,
       })}`,
     );
   }
