@@ -87,6 +87,7 @@ function SuggestedOrderContent() {
   const [loading, setLoading] = useState(false);
   const [order, setOrder] = useState<DistributorSuggestedOrderResponse | null>(null);
   const [params, setParams] = useState({ literTargetBoxes: 5, halfLiterTargetBoxes: 6, unitsPerBox: 12 });
+  const [salesParams, setSalesParams] = useState({ salesDays: 90, salesCoveragePct: 80 });
   const [infoOpen, setInfoOpen] = useState(true);
   // Cajas a pedir por producto (editable; arranca con lo sugerido).
   const [qty, setQty] = useState<Record<string, number>>({});
@@ -95,10 +96,12 @@ function SuggestedOrderContent() {
   // Si el usuario edita el texto de WhatsApp a mano, se guarda acá hasta que cambie una cantidad.
   const [textOverride, setTextOverride] = useState<string | null>(null);
 
-  const calcular = async () => {
+  const calcular = async (mode: "targets" | "sales" = "targets") => {
     try {
       setLoading(true);
-      const res = await apiClient.getDistributorSuggestedOrder(params);
+      const res = await apiClient.getDistributorSuggestedOrder(
+        mode === "sales" ? { ...params, mode, ...salesParams } : { ...params, mode },
+      );
       setOrder(res);
       setQty(Object.fromEntries(res.items.map((i) => [i.productId, i.suggestedBoxes])));
       setCaseQty(Object.fromEntries(res.cases.map((c) => [c.productId, 0])));
@@ -122,6 +125,7 @@ function SuggestedOrderContent() {
   };
 
   const unitsPerBox = order?.parameters.unitsPerBox ?? params.unitsPerBox;
+  const salesMode = order?.parameters.mode === "sales";
 
   const waText = useMemo(
     () => (order ? buildWhatsAppText(order.parameters.categoryName, order.items, qty, order.parameters.unitsPerBox, order.cases, caseQty) : ""),
@@ -219,6 +223,39 @@ function SuggestedOrderContent() {
             ) : "Calcular"}
           </button>
         </div>
+
+        <div style={{ borderTop: "1px solid var(--ha-border-2)", marginTop: 18, paddingTop: 16 }}>
+          <div className="ps-card__h">Pedir según lo que más se vende</div>
+          <div className="ps-card__sub">
+            Mira los pedidos anteriores y concentra el pedido en los estilos más vendidos de cada formato; los que casi no se venden no se piden.
+          </div>
+          <div className="ps-params">
+            <div className="ps-field">
+              <label className="ps-label">Mirar ventas de los últimos (días)</label>
+              <input
+                type="number" className="ps-input" min={7} max={365}
+                value={salesParams.salesDays}
+                onChange={(e) => setSalesParams((p) => ({ ...p, salesDays: Math.min(365, Math.max(7, Number(e.target.value) || 7)) }))}
+              />
+            </div>
+            <div className="ps-field">
+              <label className="ps-label">Estilos que juntan este % de las ventas</label>
+              <input
+                type="number" className="ps-input" min={50} max={100}
+                value={salesParams.salesCoveragePct}
+                onChange={(e) => setSalesParams((p) => ({ ...p, salesCoveragePct: Math.min(100, Math.max(50, Number(e.target.value) || 50)) }))}
+              />
+            </div>
+            <button
+              className="pc-btn pc-btn--secondary ps-calcbtn"
+              style={{ height: 44, alignSelf: "flex-end", flexShrink: 0 }}
+              onClick={() => void calcular("sales")}
+              disabled={loading}
+            >
+              Calcular según más vendidos
+            </button>
+          </div>
+        </div>
       </div>
 
       {/* Info collapsible */}
@@ -231,6 +268,8 @@ function SuggestedOrderContent() {
         {infoOpen && (
           <div className="ps-collapse__b">
             Las <b>cajas sugeridas</b> salen de: (objetivo en unidades) − stock actual, redondeado a cajas completas. Después podés cambiar las cajas de cada producto antes de copiar el mensaje. El total aproximado usa el último costo registrado de cada producto.
+            <br />
+            <b>Según más vendidos:</b> se suman las unidades vendidas por estilo en el período elegido (sin pedidos cancelados). En cada formato se eligen los estilos que, de mayor a menor venta, juntan el % indicado; entre ellos se reparte el mismo volumen que con el objetivo fijo, en proporción a lo que vende cada uno. Los demás quedan con objetivo 0.
           </div>
         )}
       </div>
@@ -249,6 +288,7 @@ function SuggestedOrderContent() {
                   <tr>
                     <th>Producto</th>
                     <th>Formato</th>
+                    {salesMode && <th className="r">Ventas ({order.parameters.salesDays} d)</th>}
                     <th className="r">Stock actual</th>
                     <th className="r">Objetivo</th>
                     <th className="r">Sugerido</th>
@@ -268,6 +308,12 @@ function SuggestedOrderContent() {
                             {item.format === "LITER" ? "1 L" : "½ L"}
                           </span>
                         </td>
+                        {salesMode && (
+                          <td className="r">
+                            {item.salesUnits ?? 0} u · {item.salesSharePct ?? 0}%
+                            {item.isTopSeller ? " ⭐" : ""}
+                          </td>
+                        )}
                         <td className="r">{item.currentStock}</td>
                         <td className="r">{item.targetUnits}</td>
                         <td className="r" style={{ color: "var(--ha-text-3)" }}>
@@ -287,7 +333,7 @@ function SuggestedOrderContent() {
                 </tbody>
                 <tfoot className="ps-tfoot">
                   <tr>
-                    <td colSpan={5}>Total · {boxLabel(totals.boxes)}</td>
+                    <td colSpan={salesMode ? 6 : 5}>Total · {boxLabel(totals.boxes)}</td>
                     <td />
                     <td className="amt">{formatCurrency(totals.approx)}</td>
                   </tr>
@@ -309,6 +355,9 @@ function SuggestedOrderContent() {
                       </span>
                     </div>
                     <div className="ps-pcard__mid">
+                      {salesMode && (
+                        <span>Ventas: <strong style={{ color: "var(--ha-text)" }}>{item.salesUnits ?? 0} u{item.isTopSeller ? " ⭐" : ""}</strong></span>
+                      )}
                       <span>Stock: <strong style={{ color: "var(--ha-text)" }}>{item.currentStock}</strong></span>
                       <span>Objetivo: <strong style={{ color: "var(--ha-text)" }}>{item.targetUnits}</strong></span>
                       <span>Sugerido: <strong style={{ color: "var(--ha-text)" }}>{item.suggestedBoxes}</strong></span>
@@ -416,6 +465,16 @@ function SuggestedOrderContent() {
               </div>
             </div>
           </div>
+
+          {salesMode && order.parameters.salesFallbackFormats.length > 0 && (
+            <div className="ps-warn">
+              <b>
+                ⚠ Sin ventas en los últimos {order.parameters.salesDays} días para{" "}
+                {order.parameters.salesFallbackFormats.map((f) => (f === "LITER" ? "1 L" : "½ L")).join(" y ")}
+                {" "}· Para ese formato se usó el objetivo fijo.
+              </b>
+            </div>
+          )}
 
           {/* Unknown format warning */}
           {order.unknownFormat.length > 0 && (

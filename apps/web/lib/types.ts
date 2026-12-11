@@ -81,6 +81,10 @@ export interface DistributorSuggestedOrderItem {
   unitCost: number | null;
   costRecordedAt: string | null;
   lineApproximateTotal: number | null;
+  /** Solo modo "sales": unidades vendidas en la ventana, % de su formato y si es de los más vendidos. */
+  salesUnits: number | null;
+  salesSharePct: number | null;
+  isTopSeller: boolean | null;
 }
 
 export interface DistributorSuggestedOrderCostSummary {
@@ -115,6 +119,10 @@ export interface DistributorSuggestedOrderResponse {
     literTargetBoxes: number;
     halfLiterTargetBoxes: number;
     unitsPerBox: number;
+    mode: "targets" | "sales";
+    salesDays: number | null;
+    salesCoveragePct: number | null;
+    salesFallbackFormats: Array<"LITER" | "HALF_LITER">;
   };
   items: DistributorSuggestedOrderItem[];
   unknownFormat: DistributorSuggestedOrderUnknown[];

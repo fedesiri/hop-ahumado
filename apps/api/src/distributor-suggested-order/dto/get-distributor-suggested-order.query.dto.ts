@@ -1,5 +1,5 @@
 import { Type } from "class-transformer";
-import { IsInt, IsOptional, IsString, Max, MaxLength, Min } from "class-validator";
+import { IsIn, IsInt, IsOptional, IsString, Max, MaxLength, Min } from "class-validator";
 
 export class GetDistributorSuggestedOrderQueryDto {
   @IsOptional()
@@ -31,4 +31,25 @@ export class GetDistributorSuggestedOrderQueryDto {
   @MaxLength(120)
   /** Nombre de categoría a considerar (insensible a mayúsculas). */
   categoryName?: string = "Cerveza";
+
+  @IsOptional()
+  @IsIn(["targets", "sales"], { message: "mode debe ser targets o sales" })
+  /** "targets": mismo objetivo para todos los estilos. "sales": concentra el pedido en los estilos más vendidos. */
+  mode?: "targets" | "sales" = "targets";
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(7, { message: "salesDays debe ser al menos 7" })
+  @Max(365, { message: "salesDays no puede superar 365" })
+  /** Ventana de historial de pedidos (días hacia atrás) para el modo "sales". */
+  salesDays?: number = 90;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(50, { message: "salesCoveragePct debe ser al menos 50" })
+  @Max(100, { message: "salesCoveragePct no puede superar 100" })
+  /** Modo "sales": se piden los estilos que juntos explican este % de las ventas del formato. */
+  salesCoveragePct?: number = 80;
 }

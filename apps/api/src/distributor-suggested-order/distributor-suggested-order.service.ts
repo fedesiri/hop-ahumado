@@ -26,6 +26,12 @@ export interface DistributorSuggestedOrderItem {
   costRecordedAt: string | null;
   /** suggestedUnits * unitCost cuando aplica. */
   lineApproximateTotal: number | null;
+  /** Unidades vendidas en la ventana de historial (solo modo "sales"; null en modo "targets"). */
+  salesUnits: number | null;
+  /** % de las ventas de su formato (1 L o ½ L) que representa este estilo (solo modo "sales"). */
+  salesSharePct: number | null;
+  /** true si el estilo está entre los más vendidos que concentran el pedido (solo modo "sales"). */
+  isTopSeller: boolean | null;
 }
 
 /** Producto que se pide por unidad suelta (estuches, copas y vasos), sin objetivo ni cajas. */
@@ -69,6 +75,12 @@ export interface DistributorSuggestedOrderResponse {
     literTargetBoxes: number;
     halfLiterTargetBoxes: number;
     unitsPerBox: number;
+    mode: "targets" | "sales";
+    /** Solo modo "sales". */
+    salesDays: number | null;
+    salesCoveragePct: number | null;
+    /** Formatos sin ventas en la ventana: se usó el objetivo fijo para ellos. */
+    salesFallbackFormats: Array<"LITER" | "HALF_LITER">;
   };
   items: DistributorSuggestedOrderItem[];
   unknownFormat: DistributorSuggestedOrderUnknown[];
@@ -100,6 +112,75 @@ export class DistributorSuggestedOrderService {
       }
     }
     return map;
+  }
+
+  /**
+   * Modo "sales": mira las unidades vendidas por estilo en los últimos `salesDays` días (pedidos no cancelados)
+   * y concentra el pedido en los estilos más vendidos de cada formato.
+   *
+   * - Se eligen los estilos que, de mayor a menor venta, juntan `salesCoveragePct`% de las ventas del formato.
+   * - Los elegidos se reparten el mismo volumen total que con el objetivo fijo (objetivo × cantidad de elegidos),
+   *   en proporción a lo que vende cada uno (mínimo 1 caja). El resto queda con objetivo 0 (no se pide).
+   * - Si un formato no tuvo ventas en la ventana, se deja el objetivo fijo y se informa.
+   *
+   * Modifica `items` en el lugar y devuelve los formatos que cayeron al objetivo fijo.
+   */
+  private async applySalesFocus(
+    items: DistributorSuggestedOrderItem[],
+    opts: {
+      literTargetBoxes: number;
+      halfLiterTargetBoxes: number;
+      unitsPerBox: number;
+      salesDays: number;
+      salesCoveragePct: number;
+    },
+  ): Promise<Array<"LITER" | "HALF_LITER">> {
+    const since = new Date(Date.now() - opts.salesDays * 86_400_000);
+    const grouped = await this.prisma.orderItem.groupBy({
+      by: ["productId"],
+      where: {
+        productId: { in: items.map((i) => i.productId) },
+        order: { cancelledAt: null, createdAt: { gte: since } },
+      },
+      _sum: { quantity: true },
+    });
+    const sold = new Map(grouped.map((g) => [g.productId, Math.max(0, Number(g._sum.quantity ?? 0))]));
+    for (const i of items) i.salesUnits = sold.get(i.productId) ?? 0;
+
+    const fallback: Array<"LITER" | "HALF_LITER"> = [];
+    for (const format of ["LITER", "HALF_LITER"] as const) {
+      const baseBoxes = format === "LITER" ? opts.literTargetBoxes : opts.halfLiterTargetBoxes;
+      const group = items.filter((i) => i.format === format);
+      const active = group.filter((i) => !i.isDeactivated);
+      const total = active.reduce((a, i) => a + (i.salesUnits ?? 0), 0);
+      if (total <= 0) {
+        fallback.push(format);
+        continue;
+      }
+
+      const ranked = [...active].sort((a, b) => (b.salesUnits ?? 0) - (a.salesUnits ?? 0));
+      const top: DistributorSuggestedOrderItem[] = [];
+      let cumulative = 0;
+      for (const i of ranked) {
+        if ((i.salesUnits ?? 0) <= 0 || (cumulative / total) * 100 >= opts.salesCoveragePct) break;
+        top.push(i);
+        cumulative += i.salesUnits ?? 0;
+      }
+      const topSales = top.reduce((a, i) => a + (i.salesUnits ?? 0), 0);
+      const pool = baseBoxes * top.length;
+
+      for (const i of group) {
+        i.salesSharePct = i.isDeactivated ? 0 : roundMoney(((i.salesUnits ?? 0) / total) * 100);
+        i.isTopSeller = top.includes(i);
+        const boxes = i.isTopSeller ? Math.max(1, Math.round((pool * (i.salesUnits ?? 0)) / topSales)) : 0;
+        i.targetBoxes = boxes;
+        i.targetUnits = boxes * opts.unitsPerBox;
+        const gap = Math.max(0, i.targetUnits - i.currentStock);
+        i.suggestedUnits = gap === 0 ? 0 : Math.ceil(gap / opts.unitsPerBox) * opts.unitsPerBox;
+        i.suggestedBoxes = i.suggestedUnits === 0 ? 0 : Math.round(i.suggestedUnits / opts.unitsPerBox);
+      }
+    }
+    return fallback;
   }
 
   async getSuggestedOrder(query: GetDistributorSuggestedOrderQueryDto): Promise<DistributorSuggestedOrderResponse> {
@@ -169,6 +250,23 @@ export class DistributorSuggestedOrderService {
         unitCost: null,
         costRecordedAt: null,
         lineApproximateTotal: null,
+        salesUnits: null,
+        salesSharePct: null,
+        isTopSeller: null,
+      });
+    }
+
+    const mode = query.mode ?? "targets";
+    const salesDays = query.salesDays ?? 90;
+    const salesCoveragePct = query.salesCoveragePct ?? 80;
+    let salesFallbackFormats: Array<"LITER" | "HALF_LITER"> = [];
+    if (mode === "sales") {
+      salesFallbackFormats = await this.applySalesFocus(items, {
+        literTargetBoxes,
+        halfLiterTargetBoxes,
+        unitsPerBox,
+        salesDays,
+        salesCoveragePct,
       });
     }
 
@@ -229,9 +327,15 @@ export class DistributorSuggestedOrderService {
     const lines: string[] = [];
     const header = `Pedido sugerido — ${categoryName} (${new Date().toLocaleString("es-AR", { dateStyle: "short", timeStyle: "short" })})`;
     lines.push(header);
-    lines.push(
-      `Reglas: litro → ${literTargetBoxes} cajas (${literTargetUnits} u); medio litro → ${halfLiterTargetBoxes} cajas (${halfLiterTargetUnits} u); caja = ${unitsPerBox} u.`,
-    );
+    if (mode === "sales") {
+      lines.push(
+        `Reglas: pedido concentrado en los estilos más vendidos (ventas de los últimos ${salesDays} días, estilos que suman el ${salesCoveragePct}% de cada formato); caja = ${unitsPerBox} u.`,
+      );
+    } else {
+      lines.push(
+        `Reglas: litro → ${literTargetBoxes} cajas (${literTargetUnits} u); medio litro → ${halfLiterTargetBoxes} cajas (${halfLiterTargetUnits} u); caja = ${unitsPerBox} u.`,
+      );
+    }
     lines.push("");
 
     if (toOrder.length === 0) {
@@ -276,6 +380,10 @@ export class DistributorSuggestedOrderService {
         literTargetBoxes,
         halfLiterTargetBoxes,
         unitsPerBox,
+        mode,
+        salesDays: mode === "sales" ? salesDays : null,
+        salesCoveragePct: mode === "sales" ? salesCoveragePct : null,
+        salesFallbackFormats,
       },
       items,
       unknownFormat,
