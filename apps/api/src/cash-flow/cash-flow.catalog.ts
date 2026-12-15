@@ -42,6 +42,17 @@ export const CASH_FLOW_PAYERS = [
   "Otro",
 ] as const;
 
+/**
+ * Nombre con el que cada socio figura como cliente al armar una orden. Sirve para mostrar sus
+ * órdenes sin pagar en "Caja y deudas". Se compara sin tildes ni mayúsculas.
+ */
+export const PARTNER_CUSTOMER_NAMES: Record<string, string> = {
+  "Fernando (Fer)": "Fernando Irigoyen",
+  "Lucía (Lu)": "Lucia Arenas",
+  "Federico (Fede)": "Federico Siri",
+  "Francisco (Fran)": "Francisco Siri",
+};
+
 export const CASH_FLOW_REIMBURSEMENT_STATUSES = ["Sí", "No", "Pendiente"] as const;
 
 /** Reembolsos que todavía cuentan como deuda con el socio. */

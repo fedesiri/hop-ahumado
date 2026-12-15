@@ -1,6 +1,7 @@
 "use client";
 
 import { ConfirmDialog } from "@/components/confirm-dialog";
+import { PartnerAccounts } from "@/components/partner-accounts";
 import { PurchaseStockSection, STOCK_CATEGORIES, isSuspiciousQuantity, validPurchaseRows, type PurchaseStockRow } from "@/components/purchase-stock-section";
 import { ScreenInfoPanel } from "@/components/screen-info-panel";
 import { Spinner } from "@/components/spinner";
@@ -9,6 +10,7 @@ import { compressImage } from "@/lib/compress-image";
 import { formatCurrency, formatQuantity } from "@/lib/format-currency";
 import { useLineContext } from "@/lib/line-context";
 import { toast } from "@/lib/toast";
+import { BusinessLine } from "@/lib/types";
 import type {
   CashFlowConfig,
   CashMovement,
@@ -918,6 +920,7 @@ function MovementModal({
 // ── Caja y deudas ──────────────────────────────────────────────────────────
 
 function CashTab({ lineId, version, onChanged }: { lineId: string; version: number; onChanged: () => void }) {
+  const { selectedLine } = useLineContext();
   const [data, setData] = useState<CashSummary | null>(null);
   const [loading, setLoading] = useState(true);
   const [cash, setCash] = useState("");
@@ -965,7 +968,7 @@ function CashTab({ lineId, version, onChanged }: { lineId: string; version: numb
     <div>
       <div className="me-kpis" style={{ marginBottom: 16 }}>
         <Kpi label="Total en caja" value={data.snapshot?.total ?? 0} sub={data.snapshot ? `al ${formatDay(data.snapshot.asOf)}` : "sin cargar"} />
-        <Kpi label="Deuda con socios" value={data.partnerDebtTotal} color="var(--ha-red)" />
+        <Kpi label={`${selectedLine === BusinessLine.BEER ? "Hop" : "Alumo"} debe a socios (neto)`} value={data.partnerDebtTotal} color="var(--ha-red)" />
         <Kpi label="Efectivo realmente disponible" value={data.availableCash} color={data.availableCash < 0 ? "var(--ha-red)" : "var(--ha-green)"} />
         <Kpi label="Pendiente por cobrar" value={data.pendingReceivable} />
         <Kpi label="Pendiente por pagar" value={data.pendingPayable} />
@@ -993,42 +996,7 @@ function CashTab({ lineId, version, onChanged }: { lineId: string; version: numb
         </button>
       </div>
 
-      <div className="pc-card">
-        <h2 style={{ margin: "12px 16px 0", fontSize: 15 }}>Saldos con quien puso o cobró plata por Alumo</h2>
-        <div className="pc-tablewrap">
-          <table className="pc-table">
-            <thead>
-              <tr><th>Persona</th><th>Gastos que pagó (reembolso pendiente)</th><th>Ingresos que cobró (a rendir)</th><th>Alumo le debe</th></tr>
-            </thead>
-            <tbody>
-              {data.partnerDebts.map((p) => (
-                <tr key={p.partner}>
-                  <td>{p.partner}</td>
-                  <td>{formatCurrency(p.paidExpenses)}</td>
-                  <td>{formatCurrency(p.collectedIncome)}</td>
-                  <td style={{ fontWeight: 600 }}>{formatCurrency(p.owed)}</td>
-                </tr>
-              ))}
-            </tbody>
-            <tfoot>
-              <tr className="ex-foot"><td colSpan={3}>Total</td><td>{formatCurrency(data.partnerDebtTotal)}</td></tr>
-            </tfoot>
-          </table>
-        </div>
-        <div className="pc-cardlist" style={{ padding: 12 }}>
-          {data.partnerDebts.map((p) => (
-            <div key={p.partner} className="pc-pcard">
-              <div className="pc-pcard__name">{p.partner}</div>
-              <MobileRow label="Gastos que pagó (reembolso pendiente)" value={formatCurrency(p.paidExpenses)} />
-              <MobileRow label="Ingresos que cobró (a rendir)" value={formatCurrency(p.collectedIncome)} />
-              <MobileRow label="Alumo le debe" value={formatCurrency(p.owed)} bold />
-            </div>
-          ))}
-          <div className="pc-pcard">
-            <MobileRow label="Total" value={formatCurrency(data.partnerDebtTotal)} bold />
-          </div>
-        </div>
-      </div>
+      <PartnerAccounts partners={data.partnerDebts} businessName={selectedLine === BusinessLine.BEER ? "Hop" : "Alumo"} onChanged={onChanged} />
       <div className="pc-card" style={{ marginTop: 16 }}>
         <h2 style={{ margin: "12px 16px 0", fontSize: 15 }}>Capital parado: stock valuado al costo</h2>
         <p style={{ margin: "4px 16px 0", fontSize: 12, color: "var(--ha-text-3)" }}>

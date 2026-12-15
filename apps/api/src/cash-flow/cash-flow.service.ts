@@ -15,6 +15,7 @@ import {
   CASH_FLOW_REIMBURSEMENT_STATUSES,
   findCategory,
   OPEN_REIMBURSEMENT_STATUSES,
+  PARTNER_CUSTOMER_NAMES,
 } from "./cash-flow.catalog";
 import { CreateCashMovementDto } from "./dto/create-cash-movement.dto";
 import { GetCashMovementsQueryDto } from "./dto/get-cash-movements-query.dto";
@@ -370,10 +371,15 @@ export class CashFlowService {
     const all = await this.prisma.cashMovement.findMany({
       where: { businessLineId },
       select: {
+        id: true,
         date: true,
         type: true,
         category: true,
         classification: true,
+        description: true,
+        counterparty: true,
+        paymentMethod: true,
+        notes: true,
         amount: true,
         status: true,
         payer: true,
@@ -449,22 +455,138 @@ export class CashFlowService {
     });
 
     // Deudas con socios: histórico completo, independiente del período.
-    const partners = new Map<string, { paidExpenses: number; collectedIncome: number }>();
-    for (const m of all) {
+    // Además del total, se devuelven los movimientos concretos detrás de cada número (`openItems`)
+    // y los que no tienen estado de reembolso y por eso no cuentan en el saldo (`unratedItems`).
+    type PartnerItem = {
+      id: string;
+      date: string;
+      type: "INCOME" | "EXPENSE";
+      description: string;
+      counterparty: string | null;
+      amount: number;
+      paymentMethod: string | null;
+      notes: string | null;
+      reimbursementStatus: string | null;
+    };
+    const toItem = (m: (typeof all)[number]): PartnerItem => ({
+      id: m.id,
+      date: m.date.toISOString().slice(0, 10),
+      type: m.type as "INCOME" | "EXPENSE",
+      description: m.description,
+      counterparty: m.counterparty,
+      amount: Number(m.amount),
+      paymentMethod: m.paymentMethod,
+      notes: m.notes,
+      reimbursementStatus: m.reimbursementStatus,
+    });
+    type PartnerOrder = {
+      id: string;
+      date: string;
+      /** Parte de la orden que corresponde a esta línea de negocio. */
+      total: number;
+      /** Lo que falta cobrar de esa parte. */
+      remaining: number;
+      delivered: boolean;
+    };
+    const partners = new Map<
+      string,
+      {
+        paidExpenses: number;
+        collectedIncome: number;
+        openItems: PartnerItem[];
+        unratedItems: PartnerItem[];
+        unpaidOrders: PartnerOrder[];
+        unpaidOrdersTotal: number;
+      }
+    >();
+    const partnerEntry = (name: string) => {
+      let entry = partners.get(name);
+      if (!entry) {
+        entry = {
+          paidExpenses: 0,
+          collectedIncome: 0,
+          openItems: [],
+          unratedItems: [],
+          unpaidOrders: [],
+          unpaidOrdersTotal: 0,
+        };
+        partners.set(name, entry);
+      }
+      return entry;
+    };
+    for (const m of [...all].sort((a, b) => a.date.getTime() - b.date.getTime())) {
       if (m.payer === CASH_BOX_PAYER) continue;
-      if (!m.reimbursementStatus || !OPEN_REIMBURSEMENT_STATUSES.includes(m.reimbursementStatus)) continue;
-      const entry = partners.get(m.payer) ?? { paidExpenses: 0, collectedIncome: 0 };
+      if (!m.reimbursementStatus) {
+        partnerEntry(m.payer).unratedItems.push(toItem(m));
+        continue;
+      }
+      if (!OPEN_REIMBURSEMENT_STATUSES.includes(m.reimbursementStatus)) continue;
+      const entry = partnerEntry(m.payer);
       if (m.type === "EXPENSE") entry.paidExpenses += Number(m.amount);
       else entry.collectedIncome += Number(m.amount);
-      partners.set(m.payer, entry);
+      entry.openItems.push(toItem(m));
+    }
+    // Órdenes sin pagar de cada socio como cliente, solo la parte de esta línea de negocio.
+    const normalize = (v: string) =>
+      v
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .trim()
+        .toLowerCase();
+    const partnerByCustomer = new Map(Object.entries(PARTNER_CUSTOMER_NAMES).map(([p, c]) => [normalize(c), p]));
+    const partnerCustomers = (await this.prisma.customer.findMany({ select: { id: true, name: true } })).filter((c) =>
+      partnerByCustomer.has(normalize(c.name)),
+    );
+    if (partnerCustomers.length > 0) {
+      const partnerOrders = await this.prisma.order.findMany({
+        where: { customerId: { in: partnerCustomers.map((c) => c.id) }, cancelledAt: null },
+        orderBy: { createdAt: "asc" },
+        select: {
+          id: true,
+          customerId: true,
+          createdAt: true,
+          deliveredAt: true,
+          total: true,
+          payments: { select: { amount: true } },
+          orderItems: { select: { quantity: true, price: true, product: { select: { businessLineId: true } } } },
+        },
+      });
+      const nameByCustomerId = new Map(partnerCustomers.map((c) => [c.id, partnerByCustomer.get(normalize(c.name))!]));
+      for (const o of partnerOrders) {
+        const total = Number(o.total);
+        const paid = o.payments.reduce((s, x) => s + Number(x.amount), 0);
+        if (total <= 0 || total - paid <= 0.01) continue;
+        const lineSubtotal = o.orderItems
+          .filter((i) => i.product.businessLineId === businessLineId)
+          .reduce((s, i) => s + Number(i.quantity) * Number(i.price ?? 0), 0);
+        if (lineSubtotal <= 0) continue;
+        const share = Math.min(1, lineSubtotal / total);
+        const remaining = (total - paid) * share;
+        const entry = partnerEntry(nameByCustomerId.get(o.customerId!)!);
+        entry.unpaidOrders.push({
+          id: o.id,
+          date: o.createdAt.toISOString().slice(0, 10),
+          total: lineSubtotal,
+          remaining,
+          delivered: o.deliveredAt !== null,
+        });
+        entry.unpaidOrdersTotal += remaining;
+      }
     }
     const partnerNames = [
       ...CASH_FLOW_PAYERS.filter((p) => p !== CASH_BOX_PAYER),
       ...[...partners.keys()].filter((p) => !(CASH_FLOW_PAYERS as readonly string[]).includes(p)),
     ];
     const partnerDebts = partnerNames.map((name) => {
-      const v = partners.get(name) ?? { paidExpenses: 0, collectedIncome: 0 };
-      return { partner: name, ...v, owed: v.paidExpenses - v.collectedIncome };
+      const v = partners.get(name) ?? {
+        paidExpenses: 0,
+        collectedIncome: 0,
+        openItems: [],
+        unratedItems: [],
+        unpaidOrders: [],
+        unpaidOrdersTotal: 0,
+      };
+      return { partner: name, ...v, owed: v.paidExpenses - v.collectedIncome - v.unpaidOrdersTotal };
     });
     const partnerDebtTotal = partnerDebts.reduce((s, p) => s + p.owed, 0);
 

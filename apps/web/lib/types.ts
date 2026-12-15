@@ -1184,6 +1184,45 @@ export interface CashMovementInput {
   updateCosts?: boolean;
 }
 
+/** Movimiento de un socio que entra (o debería entrar) en su saldo con Alumo. */
+export interface PartnerDebtItem {
+  id: string;
+  /** YYYY-MM-DD */
+  date: string;
+  type: CashMovementType;
+  description: string;
+  counterparty: string | null;
+  amount: number;
+  paymentMethod: string | null;
+  notes: string | null;
+  reimbursementStatus: string | null;
+}
+
+/** Orden sin pagar de un socio como cliente (solo la parte de la línea de negocio abierta). */
+export interface PartnerUnpaidOrder {
+  id: string;
+  /** YYYY-MM-DD */
+  date: string;
+  total: number;
+  remaining: number;
+  delivered: boolean;
+}
+
+export interface PartnerDebt {
+  partner: string;
+  paidExpenses: number;
+  collectedIncome: number;
+  /** Lo que el socio le debe a Alumo por órdenes sin pagar. */
+  unpaidOrdersTotal: number;
+  unpaidOrders: PartnerUnpaidOrder[];
+  /** Gastos que pagó − cobros que tiene − órdenes sin pagar: positivo, Alumo le debe; negativo, el socio le debe a Alumo. */
+  owed: number;
+  /** Movimientos con reembolso "Pendiente" o "No": lo que compone el saldo. */
+  openItems: PartnerDebtItem[];
+  /** Movimientos sin estado de reembolso: no cuentan en el saldo hasta que se les asigne uno. */
+  unratedItems: PartnerDebtItem[];
+}
+
 export interface CashSnapshot {
   cash: number;
   wallet: number;
@@ -1214,7 +1253,7 @@ export interface CashSummary {
     totalResult: number;
   }[];
   snapshot: CashSnapshot | null;
-  partnerDebts: { partner: string; paidExpenses: number; collectedIncome: number; owed: number }[];
+  partnerDebts: PartnerDebt[];
   partnerDebtTotal: number;
   availableCash: number;
   pendingReceivable: number;
