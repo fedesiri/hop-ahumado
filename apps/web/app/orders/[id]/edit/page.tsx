@@ -12,6 +12,8 @@ import {
   type RecipeIngredientRow,
 } from "@/lib/order-calculator/stock-preview";
 import { toast } from "@/lib/toast";
+import { OrderDeliveryFields } from "@/components/order-delivery-fields";
+import { buildOrderComment, EMPTY_DELIVERY_INFO, parseOrderCommentToForm, type DeliveryInfo } from "@/lib/order-delivery-info";
 import type { Customer, Order, Price, Product, StockLocation } from "@/lib/types";
 import { fetchAllPages } from "@/lib/utils";
 import { Spinner } from "@/components/spinner";
@@ -48,6 +50,7 @@ function OrderEditPageContent({ id }: { id: string }) {
   const [stockLocations, setStockLocations] = useState<StockLocation[]>([]);
   const [fulfillmentLocationId, setFulfillmentLocationId] = useState<string | null>(null);
   const [orderComment, setOrderComment] = useState("");
+  const [deliveryInfo, setDeliveryInfo] = useState<DeliveryInfo>(EMPTY_DELIVERY_INFO);
   const [balanceByProductId, setBalanceByProductId] = useState<Record<string, number>>({});
   const [recipesByProductId, setRecipesByProductId] = useState<Record<string, RecipeIngredientRow[]>>({});
   const [stockPreviewReady, setStockPreviewReady] = useState(false);
@@ -122,7 +125,9 @@ function OrderEditPageContent({ id }: { id: string }) {
         setOrder(orderData);
         setDeliveryDate(orderData.deliveryDate ? orderData.deliveryDate.slice(0, 10) : "");
         setDeliveredAt(orderData.deliveredAt ? new Date(orderData.deliveredAt).toISOString().slice(0, 16) : "");
-        setOrderComment(orderData.comment ?? "");
+        const parsedComment = parseOrderCommentToForm(orderData.comment);
+        setDeliveryInfo(parsedComment.info);
+        setOrderComment(parsedComment.freeComment);
         setProducts(allProducts);
         setPrices(allPrices);
         setCustomers(allCustomers);
@@ -195,6 +200,11 @@ function OrderEditPageContent({ id }: { id: string }) {
       return;
     }
     const { items, total, customerId, priceListType } = pendingOrder;
+    const combinedComment = buildOrderComment(deliveryInfo, orderComment) ?? "";
+    if (combinedComment.length > 2000) {
+      toast.error("Los datos de entrega y el comentario superan los 2000 caracteres. Acortá algún texto.");
+      return;
+    }
     setSubmitting(true);
     try {
       await apiClient.updateOrder(id, {
@@ -205,7 +215,7 @@ function OrderEditPageContent({ id }: { id: string }) {
         fulfillmentLocationId: fulfillmentLocationId ?? undefined,
         total,
         priceListType,
-        comment: orderComment,
+        comment: combinedComment,
         items: items.map((item) => ({
           productId: item.productId,
           quantity: Number(item.quantity),
@@ -326,15 +336,16 @@ function OrderEditPageContent({ id }: { id: string }) {
                       </ul>
                     </div>
                   )}
+                  <OrderDeliveryFields value={deliveryInfo} onChange={setDeliveryInfo} />
                   <div className="ha-field" style={{ marginTop: 12, marginBottom: 16 }}>
                     <label className="ha-label">Comentario del pedido (opcional)</label>
                     <textarea
                       className="ha-input"
                       value={orderComment}
                       onChange={(e) => setOrderComment(e.target.value)}
-                      placeholder="Ej. horario de retiro, instrucciones especiales…"
+                      placeholder="Ej. instrucciones especiales…"
                       rows={3}
-                      maxLength={2000}
+                      maxLength={1200}
                       style={{ resize: "vertical" }}
                     />
                   </div>
