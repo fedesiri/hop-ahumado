@@ -498,7 +498,12 @@ export class OrderService {
       await this.validateProductExists(item.productId);
     }
 
-    await this.validateOrderItemsTotalOrPromo({ items, total, priceListType: dto.priceListType });
+    await this.validateOrderItemsTotalOrPromo({
+      items,
+      total,
+      priceListType: dto.priceListType,
+      customPricing: dto.customPricing,
+    });
 
     const updatedOrder = await this.prisma.$transaction(async (tx) => {
       const existing = await tx.order.findUnique({
@@ -928,8 +933,10 @@ export class OrderService {
     items: { productId: string; quantity: number; price?: number }[];
     total: number;
     priceListType?: PriceListType;
+    /** Precio acordado con el cliente: no se exige que cada línea coincida con la lista, solo que sumen el total. */
+    customPricing?: boolean;
   }) {
-    if (dto.priceListType) {
+    if (dto.priceListType && !dto.customPricing) {
       const ids = [...new Set(dto.items.map((i) => i.productId))];
       const products = await this.prisma.product.findMany({
         where: { id: { in: ids } },

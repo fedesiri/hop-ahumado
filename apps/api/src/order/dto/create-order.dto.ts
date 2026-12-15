@@ -55,6 +55,15 @@ export class CreateOrderDto {
   @IsBoolean()
   isConsignment?: boolean;
 
+  /**
+   * Precio acordado con el cliente (agregados, redondeo, descuento). Si es true, el servidor no exige que
+   * los precios de línea coincidan con la lista: solo que la suma de ítems sea igual al total.
+   * No se guarda; la lista de precios de referencia sigue en `priceListType`.
+   */
+  @IsOptional()
+  @IsBoolean()
+  customPricing?: boolean;
+
   @IsArray()
   @ArrayMinSize(1, { message: "La orden debe tener al menos un ítem" })
   @ValidateNested({ each: true })

@@ -13,6 +13,8 @@ import {
 } from "@/lib/order-calculator/stock-preview";
 import { toast } from "@/lib/toast";
 import { OrderDeliveryFields } from "@/components/order-delivery-fields";
+import { OrderPricingFields } from "@/components/order-pricing-fields";
+import { distributeAgreedTotal, resolveFinalTotal, type ExtraInput } from "@/lib/order-agreed-price";
 import { buildOrderComment, EMPTY_DELIVERY_INFO, parseOrderCommentToForm, type DeliveryInfo } from "@/lib/order-delivery-info";
 import type { Customer, Order, Price, Product, StockLocation } from "@/lib/types";
 import { fetchAllPages } from "@/lib/utils";
@@ -51,6 +53,8 @@ function OrderEditPageContent({ id }: { id: string }) {
   const [fulfillmentLocationId, setFulfillmentLocationId] = useState<string | null>(null);
   const [orderComment, setOrderComment] = useState("");
   const [deliveryInfo, setDeliveryInfo] = useState<DeliveryInfo>(EMPTY_DELIVERY_INFO);
+  const [extras, setExtras] = useState<ExtraInput[]>([]);
+  const [agreedTotal, setAgreedTotal] = useState("");
   const [balanceByProductId, setBalanceByProductId] = useState<Record<string, number>>({});
   const [recipesByProductId, setRecipesByProductId] = useState<Record<string, RecipeIngredientRow[]>>({});
   const [stockPreviewReady, setStockPreviewReady] = useState(false);
@@ -128,6 +132,8 @@ function OrderEditPageContent({ id }: { id: string }) {
         const parsedComment = parseOrderCommentToForm(orderData.comment);
         setDeliveryInfo(parsedComment.info);
         setOrderComment(parsedComment.freeComment);
+        setExtras(parsedComment.extras);
+        setAgreedTotal(parsedComment.agreedTotal);
         setProducts(allProducts);
         setPrices(allPrices);
         setCustomers(allCustomers);
@@ -199,8 +205,17 @@ function OrderEditPageContent({ id }: { id: string }) {
       toast.error("Elegí la ubicación de stock desde la cual descontar el pedido.");
       return;
     }
-    const { items, total, customerId, priceListType } = pendingOrder;
-    const combinedComment = buildOrderComment(deliveryInfo, orderComment) ?? "";
+    const { customerId, priceListType } = pendingOrder;
+    // Precio acordado: ver calculator/page.tsx (la diferencia con la lista se reparte entre las líneas).
+    const finalTotal = order.isConsignment ? null : resolveFinalTotal(pendingOrder.total, extras, agreedTotal);
+    const items = finalTotal !== null ? distributeAgreedTotal(pendingOrder.items, finalTotal) : pendingOrder.items;
+    const total = finalTotal ?? pendingOrder.total;
+    const combinedComment =
+      buildOrderComment(
+        deliveryInfo,
+        orderComment,
+        finalTotal !== null ? { listTotal: pendingOrder.total, extras, finalTotal } : null,
+      ) ?? "";
     if (combinedComment.length > 2000) {
       toast.error("Los datos de entrega y el comentario superan los 2000 caracteres. Acortá algún texto.");
       return;
@@ -216,6 +231,7 @@ function OrderEditPageContent({ id }: { id: string }) {
         total,
         priceListType,
         comment: combinedComment,
+        customPricing: finalTotal !== null ? true : undefined,
         items: items.map((item) => ({
           productId: item.productId,
           quantity: Number(item.quantity),
@@ -337,6 +353,15 @@ function OrderEditPageContent({ id }: { id: string }) {
                     </div>
                   )}
                   <OrderDeliveryFields value={deliveryInfo} onChange={setDeliveryInfo} />
+                  {!order?.isConsignment && (
+                    <OrderPricingFields
+                      listTotal={pendingOrder.total}
+                      extras={extras}
+                      onExtrasChange={setExtras}
+                      agreedTotal={agreedTotal}
+                      onAgreedTotalChange={setAgreedTotal}
+                    />
+                  )}
                   <div className="ha-field" style={{ marginTop: 12, marginBottom: 16 }}>
                     <label className="ha-label">Comentario del pedido (opcional)</label>
                     <textarea
