@@ -12,6 +12,8 @@ import {
   type RecipeIngredientRow,
 } from "@/lib/order-calculator/stock-preview";
 import { toast } from "@/lib/toast";
+import { OrderDeliveryFields } from "@/components/order-delivery-fields";
+import { buildOrderComment, EMPTY_DELIVERY_INFO, type DeliveryInfo } from "@/lib/order-delivery-info";
 import { Spinner } from "@/components/spinner";
 import type { CreateOrderRequest, Customer, Price, Product, StockLocation } from "@/lib/types";
 import { fetchAllPages } from "@/lib/utils";
@@ -40,6 +42,7 @@ function OrderCalculatorPageContent() {
   const [stockLocations, setStockLocations] = useState<StockLocation[]>([]);
   const [fulfillmentLocationId, setFulfillmentLocationId] = useState<string | null>(null);
   const [orderComment, setOrderComment] = useState("");
+  const [deliveryInfo, setDeliveryInfo] = useState<DeliveryInfo>(EMPTY_DELIVERY_INFO);
   const [balanceByProductId, setBalanceByProductId] = useState<Record<string, number>>({});
   const [recipesByProductId, setRecipesByProductId] = useState<Record<string, RecipeIngredientRow[]>>({});
   const [stockPreviewReady, setStockPreviewReady] = useState(false);
@@ -158,6 +161,11 @@ function OrderCalculatorPageContent() {
       return;
     }
     const { items, total, customerId, priceListType } = pendingOrder;
+    const combinedComment = buildOrderComment(deliveryInfo, orderComment);
+    if (combinedComment && combinedComment.length > 2000) {
+      toast.error("Los datos de entrega y el comentario superan los 2000 caracteres. Acortá algún texto.");
+      return;
+    }
     setSubmitting(true);
     try {
       const data: CreateOrderRequest = {
@@ -168,7 +176,7 @@ function OrderCalculatorPageContent() {
         total: isConsignment ? 0 : total,
         priceListType,
         isConsignment: isConsignment || undefined,
-        ...(orderComment.trim() ? { comment: orderComment.trim() } : {}),
+        ...(combinedComment ? { comment: combinedComment } : {}),
         items: items.map((item) => ({
           productId: item.productId,
           quantity: Number(item.quantity),
@@ -188,6 +196,8 @@ function OrderCalculatorPageContent() {
       setConfirmModalOpen(false);
       setPendingOrder(null);
       setIsConsignment(false);
+      setOrderComment("");
+      setDeliveryInfo(EMPTY_DELIVERY_INFO);
     } catch (err: unknown) {
       const msg = err && typeof err === "object" && "message" in err
         ? String((err as { message: string }).message)
@@ -268,15 +278,16 @@ function OrderCalculatorPageContent() {
                     <label className="ha-label">Fecha de entrega</label>
                     <input type="date" className="ha-input" value={deliveryDate} onChange={(e) => setDeliveryDate(e.target.value)} />
                   </div>
+                  <OrderDeliveryFields value={deliveryInfo} onChange={setDeliveryInfo} />
                   <div className="ha-field" style={{ marginTop: 12, marginBottom: 16 }}>
                     <label className="ha-label">Comentario del pedido (opcional)</label>
                     <textarea
                       className="ha-input"
                       value={orderComment}
                       onChange={(e) => setOrderComment(e.target.value)}
-                      placeholder="Ej. horario de retiro, instrucciones especiales…"
+                      placeholder="Ej. instrucciones especiales…"
                       rows={3}
-                      maxLength={2000}
+                      maxLength={1200}
                       style={{ resize: "vertical" }}
                     />
                   </div>

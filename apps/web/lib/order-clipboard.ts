@@ -1,5 +1,6 @@
 import { formatCurrency, formatQuantity } from "@/lib/format-currency";
 import { PRICE_TYPE_LABELS, parsePriceListType } from "@/lib/order-calculator/price-types";
+import { parseOrderComment } from "@/lib/order-delivery-info";
 import type { Order, OrderItem } from "@/lib/types";
 
 /**
@@ -18,8 +19,14 @@ export function buildOrderClipboardText(order: Order): string | null {
     parts.push(`Precio: ${PRICE_TYPE_LABELS[listType].toUpperCase()}`, "");
   }
 
-  if (order.comment?.trim()) {
-    parts.push(`Comentario: ${order.comment.trim()}`, "");
+  const { entries, freeComment } = parseOrderComment(order.comment);
+  if (entries.length > 0) {
+    parts.push("ENTREGA");
+    entries.forEach(({ label, value }) => parts.push(`- ${label}: ${value}`));
+    parts.push("");
+  }
+  if (freeComment) {
+    parts.push(`Comentario: ${freeComment}`, "");
   }
 
   const lines = items.map((it: OrderItem) => {
