@@ -19,10 +19,19 @@ export function buildOrderClipboardText(order: Order): string | null {
     parts.push(`Precio: ${PRICE_TYPE_LABELS[listType].toUpperCase()}`, "");
   }
 
-  const { entries, freeComment } = parseOrderComment(order.comment);
+  const { entries, pricingEntries, freeComment } = parseOrderComment(order.comment);
   if (entries.length > 0) {
     parts.push("ENTREGA");
     entries.forEach(({ label, value }) => parts.push(`- ${label}: ${value}`));
+    parts.push("");
+  }
+  if (pricingEntries.length > 0) {
+    parts.push("PRECIO ACORDADO");
+    pricingEntries.forEach(({ label, value }) => {
+      const n = Number(value);
+      const shown = Number.isFinite(n) ? formatCurrency(n) : value;
+      parts.push(`- ${label.startsWith("Agregado - ") ? label.slice("Agregado - ".length) : label}: ${shown}`);
+    });
     parts.push("");
   }
   if (freeComment) {

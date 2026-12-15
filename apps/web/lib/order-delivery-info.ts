@@ -50,6 +50,7 @@ export const DELIVERY_PAYMENT_LABELS: Record<Exclude<DeliveryPayment, "">, strin
 };
 
 const HEADER = "== DATOS DE ENTREGA ==";
+const PRICING_HEADER = "== PRECIO ACORDADO ==";
 const FOOTER = "==";
 
 const KEYS = {
@@ -71,41 +72,65 @@ export function hasDeliveryInfo(info: DeliveryInfo): boolean {
   return Object.values(info).some((v) => v.trim() !== "");
 }
 
+export type PricingExtra = { concept: string; amount: string };
+
+export type PricingInfo = {
+  /** Total de la lista de precios antes de agregados y ajustes (referencia). */
+  listTotal: number;
+  extras: PricingExtra[];
+  /** Total que se cobra. */
+  finalTotal: number;
+};
+
+const EXTRA_PREFIX = "Agregado - ";
+
 /** Texto final para guardar en `comment`. `undefined` si no hay nada que guardar. */
-export function buildOrderComment(info: DeliveryInfo, freeComment: string): string | undefined {
+export function buildOrderComment(
+  info: DeliveryInfo,
+  freeComment: string,
+  pricing?: PricingInfo | null,
+): string | undefined {
   const free = freeComment.trim();
-  if (!hasDeliveryInfo(info)) return free || undefined;
+  const blocks: string[] = [];
 
-  const lines: string[] = [HEADER];
-  if (info.mode) lines.push(`${KEYS.mode}: ${DELIVERY_MODE_LABELS[info.mode]}`);
-  if (info.time) lines.push(`${KEYS.time}: ${clean(info.time)}`);
-  // Si retira, la dirección no aplica.
-  if (info.mode !== "retira" && clean(info.address)) lines.push(`${KEYS.address}: ${clean(info.address)}`);
-  if (info.mode !== "retira" && clean(info.reference)) lines.push(`${KEYS.reference}: ${clean(info.reference)}`);
-  if (clean(info.receiver)) lines.push(`${KEYS.receiver}: ${clean(info.receiver)}`);
-  if (clean(info.phone)) lines.push(`${KEYS.phone}: ${clean(info.phone)}`);
-  if (info.payment) lines.push(`${KEYS.payment}: ${DELIVERY_PAYMENT_LABELS[info.payment]}`);
-  lines.push(FOOTER);
+  if (hasDeliveryInfo(info)) {
+    const lines: string[] = [HEADER];
+    if (info.mode) lines.push(`${KEYS.mode}: ${DELIVERY_MODE_LABELS[info.mode]}`);
+    if (info.time) lines.push(`${KEYS.time}: ${clean(info.time)}`);
+    // Si retira, la dirección no aplica.
+    if (info.mode !== "retira" && clean(info.address)) lines.push(`${KEYS.address}: ${clean(info.address)}`);
+    if (info.mode !== "retira" && clean(info.reference)) lines.push(`${KEYS.reference}: ${clean(info.reference)}`);
+    if (clean(info.receiver)) lines.push(`${KEYS.receiver}: ${clean(info.receiver)}`);
+    if (clean(info.phone)) lines.push(`${KEYS.phone}: ${clean(info.phone)}`);
+    if (info.payment) lines.push(`${KEYS.payment}: ${DELIVERY_PAYMENT_LABELS[info.payment]}`);
+    lines.push(FOOTER);
+    blocks.push(lines.join("\n"));
+  }
 
-  return free ? `${lines.join("\n")}\n${free}` : lines.join("\n");
+  if (pricing) {
+    const lines: string[] = [PRICING_HEADER, `Lista: ${round2(pricing.listTotal)}`];
+    for (const e of pricing.extras) {
+      const concept = clean(e.concept).replace(/:/g, "");
+      const amount = Number(e.amount);
+      if (concept && Number.isFinite(amount) && amount !== 0) lines.push(`${EXTRA_PREFIX}${concept}: ${round2(amount)}`);
+    }
+    lines.push(`Precio final: ${round2(pricing.finalTotal)}`, FOOTER);
+    blocks.push(lines.join("\n"));
+  }
+
+  if (free) blocks.push(free);
+  return blocks.length > 0 ? blocks.join("\n") : undefined;
 }
 
-/** Separa el bloque de entrega (si existe) del comentario libre. */
-export function parseOrderComment(comment: string | null | undefined): {
-  /** Pares etiqueta/valor en orden, listos para mostrar. */
-  entries: { label: string; value: string }[];
-  /** Comentario libre (sin el bloque). */
-  freeComment: string;
-} {
-  const text = (comment ?? "").trim();
-  if (!text.startsWith(HEADER)) return { entries: [], freeComment: text };
+function round2(n: number) {
+  return Math.round(n * 100) / 100;
+}
 
-  const lines = text.split("\n");
-  const end = lines.findIndex((l, i) => i > 0 && l.trim() === FOOTER);
-  if (end === -1) return { entries: [], freeComment: text };
-
+function readBlock(lines: string[], start: number): { entries: { label: string; value: string }[]; next: number } | null {
+  const end = lines.findIndex((l, i) => i > start && l.trim() === FOOTER);
+  if (end === -1) return null;
   const entries = lines
-    .slice(1, end)
+    .slice(start + 1, end)
     .map((line) => {
       const idx = line.indexOf(":");
       if (idx === -1) return null;
@@ -114,8 +139,33 @@ export function parseOrderComment(comment: string | null | undefined): {
       return label && value ? { label, value } : null;
     })
     .filter((e): e is { label: string; value: string } => e !== null);
+  return { entries, next: end + 1 };
+}
 
-  return { entries, freeComment: lines.slice(end + 1).join("\n").trim() };
+/** Separa los bloques (entrega, precio acordado) del comentario libre. */
+export function parseOrderComment(comment: string | null | undefined): {
+  /** Datos de entrega: pares etiqueta/valor en orden, listos para mostrar. */
+  entries: { label: string; value: string }[];
+  /** Precio acordado: pares etiqueta/valor (valores numéricos crudos). */
+  pricingEntries: { label: string; value: string }[];
+  /** Comentario libre (sin los bloques). */
+  freeComment: string;
+} {
+  const text = (comment ?? "").trim();
+  const lines = text.split("\n");
+  let entries: { label: string; value: string }[] = [];
+  let pricingEntries: { label: string; value: string }[] = [];
+  let i = 0;
+  while (i < lines.length) {
+    const head = lines[i].trim();
+    if (head !== HEADER && head !== PRICING_HEADER) break;
+    const block = readBlock(lines, i);
+    if (!block) break;
+    if (head === HEADER) entries = block.entries;
+    else pricingEntries = block.entries;
+    i = block.next;
+  }
+  return { entries, pricingEntries, freeComment: lines.slice(i).join("\n").trim() };
 }
 
 function invert<T extends string>(labels: Record<T, string>, label: string): T | "" {
@@ -127,8 +177,17 @@ function invert<T extends string>(labels: Record<T, string>, label: string): T |
 export function parseOrderCommentToForm(comment: string | null | undefined): {
   info: DeliveryInfo;
   freeComment: string;
+  extras: PricingExtra[];
+  /** Precio final acordado guardado (vacío si no había). */
+  agreedTotal: string;
 } {
-  const { entries, freeComment } = parseOrderComment(comment);
+  const { entries, pricingEntries, freeComment } = parseOrderComment(comment);
+  const extras: PricingExtra[] = [];
+  let agreedTotal = "";
+  for (const { label, value } of pricingEntries) {
+    if (label.startsWith(EXTRA_PREFIX)) extras.push({ concept: label.slice(EXTRA_PREFIX.length), amount: value });
+    else if (label === "Precio final") agreedTotal = value;
+  }
   const info: DeliveryInfo = { ...EMPTY_DELIVERY_INFO };
   for (const { label, value } of entries) {
     switch (label) {
@@ -141,5 +200,5 @@ export function parseOrderCommentToForm(comment: string | null | undefined): {
       case KEYS.payment: info.payment = invert(DELIVERY_PAYMENT_LABELS, value); break;
     }
   }
-  return { info, freeComment };
+  return { info, freeComment, extras, agreedTotal };
 }

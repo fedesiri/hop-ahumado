@@ -1061,6 +1061,8 @@ export interface CreateOrderRequest {
   /** Comentario u observaciones del pedido (opcional). */
   comment?: string;
   isConsignment?: boolean;
+  /** Precio acordado: el API solo exige que las líneas sumen el total (no que coincidan con la lista). */
+  customPricing?: boolean;
   items: CreateOrderItemRequest[];
 }
 
@@ -1087,6 +1089,8 @@ export interface UpdateOrderRequest {
   total?: number;
   priceListType?: PriceType;
   comment?: string;
+  /** Precio acordado: el API solo exige que las líneas sumen el total. */
+  customPricing?: boolean;
   items?: CreateOrderItemRequest[];
 }
 

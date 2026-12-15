@@ -13,6 +13,8 @@ import {
 } from "@/lib/order-calculator/stock-preview";
 import { toast } from "@/lib/toast";
 import { OrderDeliveryFields } from "@/components/order-delivery-fields";
+import { OrderPricingFields } from "@/components/order-pricing-fields";
+import { distributeAgreedTotal, resolveFinalTotal, type ExtraInput } from "@/lib/order-agreed-price";
 import { buildOrderComment, EMPTY_DELIVERY_INFO, type DeliveryInfo } from "@/lib/order-delivery-info";
 import { Spinner } from "@/components/spinner";
 import type { CreateOrderRequest, Customer, Price, Product, StockLocation } from "@/lib/types";
@@ -43,6 +45,8 @@ function OrderCalculatorPageContent() {
   const [fulfillmentLocationId, setFulfillmentLocationId] = useState<string | null>(null);
   const [orderComment, setOrderComment] = useState("");
   const [deliveryInfo, setDeliveryInfo] = useState<DeliveryInfo>(EMPTY_DELIVERY_INFO);
+  const [extras, setExtras] = useState<ExtraInput[]>([]);
+  const [agreedTotal, setAgreedTotal] = useState("");
   const [balanceByProductId, setBalanceByProductId] = useState<Record<string, number>>({});
   const [recipesByProductId, setRecipesByProductId] = useState<Record<string, RecipeIngredientRow[]>>({});
   const [stockPreviewReady, setStockPreviewReady] = useState(false);
@@ -160,8 +164,17 @@ function OrderCalculatorPageContent() {
       toast.error("Elegí la ubicación de stock desde la cual descontar el pedido.");
       return;
     }
-    const { items, total, customerId, priceListType } = pendingOrder;
-    const combinedComment = buildOrderComment(deliveryInfo, orderComment);
+    const { customerId, priceListType } = pendingOrder;
+    // Precio acordado: la orden queda por el total que se cobra y la diferencia con la lista
+    // se reparte entre los precios de las líneas (el servidor exige que las líneas sumen el total).
+    const finalTotal = isConsignment ? null : resolveFinalTotal(pendingOrder.total, extras, agreedTotal);
+    const items = finalTotal !== null ? distributeAgreedTotal(pendingOrder.items, finalTotal) : pendingOrder.items;
+    const total = finalTotal ?? pendingOrder.total;
+    const combinedComment = buildOrderComment(
+      deliveryInfo,
+      orderComment,
+      finalTotal !== null ? { listTotal: pendingOrder.total, extras, finalTotal } : null,
+    );
     if (combinedComment && combinedComment.length > 2000) {
       toast.error("Los datos de entrega y el comentario superan los 2000 caracteres. Acortá algún texto.");
       return;
@@ -176,6 +189,7 @@ function OrderCalculatorPageContent() {
         total: isConsignment ? 0 : total,
         priceListType,
         isConsignment: isConsignment || undefined,
+        customPricing: finalTotal !== null ? true : undefined,
         ...(combinedComment ? { comment: combinedComment } : {}),
         items: items.map((item) => ({
           productId: item.productId,
@@ -198,6 +212,8 @@ function OrderCalculatorPageContent() {
       setIsConsignment(false);
       setOrderComment("");
       setDeliveryInfo(EMPTY_DELIVERY_INFO);
+      setExtras([]);
+      setAgreedTotal("");
     } catch (err: unknown) {
       const msg = err && typeof err === "object" && "message" in err
         ? String((err as { message: string }).message)
@@ -279,6 +295,15 @@ function OrderCalculatorPageContent() {
                     <input type="date" className="ha-input" value={deliveryDate} onChange={(e) => setDeliveryDate(e.target.value)} />
                   </div>
                   <OrderDeliveryFields value={deliveryInfo} onChange={setDeliveryInfo} />
+                  {!isConsignment && (
+                    <OrderPricingFields
+                      listTotal={pendingOrder.total}
+                      extras={extras}
+                      onExtrasChange={setExtras}
+                      agreedTotal={agreedTotal}
+                      onAgreedTotalChange={setAgreedTotal}
+                    />
+                  )}
                   <div className="ha-field" style={{ marginTop: 12, marginBottom: 16 }}>
                     <label className="ha-label">Comentario del pedido (opcional)</label>
                     <textarea

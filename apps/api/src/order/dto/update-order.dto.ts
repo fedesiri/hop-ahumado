@@ -2,6 +2,7 @@ import { Type } from "class-transformer";
 import {
   ArrayMinSize,
   IsArray,
+  IsBoolean,
   IsDateString,
   IsIn,
   IsNumber,
@@ -65,4 +66,13 @@ export class UpdateOrderDto {
   @IsString()
   @MaxLength(2000, { message: "El comentario no puede superar los 2000 caracteres" })
   comment?: string;
+
+  /**
+   * Precio acordado con el cliente (agregados, redondeo, descuento). Si es true, el servidor no exige que
+   * los precios de línea coincidan con la lista: solo que la suma de ítems sea igual al total.
+   * No se guarda; la lista de precios de referencia sigue en `priceListType`.
+   */
+  @IsOptional()
+  @IsBoolean()
+  customPricing?: boolean;
 }
