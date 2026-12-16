@@ -55,6 +55,8 @@ import type {
   ProductionPlan,
   ProductionPlanSummary,
   Quote,
+  QuotePreview,
+  QuoteSettings,
   RecipeCosting,
   RecipeCostProfile,
   RecipeItem,
@@ -1000,6 +1002,24 @@ export class ApiClient {
   async updateQuote(id: string, data: UpdateQuoteRequest): Promise<Quote> {
     return this.request(`/quotes/${id}`, {
       method: "PATCH",
+      body: JSON.stringify(data),
+    });
+  }
+
+  async previewQuote(data: CreateQuoteRequest): Promise<QuotePreview> {
+    return this.request("/quotes/preview", {
+      method: "POST",
+      body: JSON.stringify(data),
+    });
+  }
+
+  async getQuoteSettings(businessLineId: string): Promise<QuoteSettings> {
+    return this.request(`/quotes/settings${this.buildParams({ businessLineId })}`);
+  }
+
+  async saveQuoteSettings(data: Omit<QuoteSettings, "configured">): Promise<QuoteSettings> {
+    return this.request("/quotes/settings", {
+      method: "PUT",
       body: JSON.stringify(data),
     });
   }

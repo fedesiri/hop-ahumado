@@ -669,6 +669,26 @@ export interface ProductionPlanSummary {
 }
 
 // --- Presupuestos (cotizador) ---
+// Mismo cálculo que la hoja "Presupuestos" del Excel "ALUMO | Sistema de costos": el servidor es la única fuente de cuentas.
+
+export type QuoteExtraKind =
+  | "TRANSPORTE"
+  | "SALSAS"
+  | "TABLA_REGALO"
+  | "PERSONAL"
+  | "HORAS_EXTRA"
+  | "HORAS_EQUIPO"
+  | "OTROS";
+
+export type QuoteLineWarning =
+  | "NO_VENDE_CANAL"
+  | "FALTA_CANTIDAD"
+  | "SIN_COSTO"
+  | "PRECIO_DEBAJO_COSTO"
+  | "GANANCIA_BAJA"
+  | "OK";
+
+export type QuoteStatus = "" | "PIERDE" | "BAJA" | "OK";
 
 export interface QuoteItem {
   id: string;
@@ -676,22 +696,110 @@ export interface QuoteItem {
   productId: string;
   channel: PriceType;
   quantity: number;
+  /** Precio unitario que se cobra (guardado). */
   unitPrice: number;
+  /** Precio manual cargado; sin valor = salió del precio de carta del canal. */
+  manualPrice?: number | null;
+  unitCost?: number;
+  commissionPct?: number;
   docLabel?: string | null;
   docDetail?: string | null;
   docOptions?: string[];
   product?: { id: string; name: string; unit: ProductUnit };
 }
 
+export interface QuoteExtra {
+  id: string;
+  section: "AGREGADO" | "PACKAGING";
+  kind: string;
+  concept: string;
+  quantity: number;
+  unit: string;
+  unitCost: number;
+  unitPrice: number;
+  manualPrice: number | null;
+  ruleId: string | null;
+}
+
+export interface QuoteCalcLine {
+  productId: string;
+  name: string;
+  unit: string | null;
+  channel: PriceType;
+  quantity: number;
+  unitPrice: number | null;
+  unitCost: number | null;
+  commissionPct: number;
+  subtotal: number;
+  costTotal: number;
+  marginPct: number | null;
+  warning: QuoteLineWarning;
+  warningText: string;
+}
+
+export interface QuoteCalcExtra {
+  section: "AGREGADO" | "PACKAGING";
+  kind: string;
+  concept: string;
+  quantity: number;
+  unit: string;
+  unitCost: number;
+  unitPrice: number;
+  ruleId?: string | null;
+  subtotal: number;
+  costTotal: number;
+}
+
+export interface QuotePackagingMeta {
+  ruleId: string;
+  name: string;
+  autoQuantity: number | null;
+  manualQuantity: number | null;
+  missingCost: boolean;
+}
+
 export interface QuoteTotals {
   subtotalProductos: number;
   subtotalAgregados: number;
+  subtotalPackaging: number;
+  subtotalAgregadosYPackaging: number;
   totalAntesDescuento: number;
   descuentoAplicado: number;
-  /** Total calculado por el sistema (antes de un eventual total manual). */
-  calculatedTotal?: number;
+  /** Total calculado por el sistema (antes de un eventual precio final acordado). */
+  calculatedTotal: number;
+  finalPriceOverride: number;
   total: number;
   pricePerPerson: number | null;
+  costProductos: number;
+  costAgregadosYPackaging: number;
+  comisiones: number;
+  costoTotal: number;
+  ganancia: number;
+  gananciaPct: number;
+  status: QuoteStatus;
+  statusText: string;
+}
+
+export interface QuoteBreakdown {
+  lines: QuoteCalcLine[];
+  agregados: QuoteCalcExtra[];
+  packaging: QuoteCalcExtra[];
+  packagingMeta: QuotePackagingMeta[];
+}
+
+export interface QuoteControlRow {
+  key: "meat" | "empanadas" | "figazzas" | "sauces";
+  label: string;
+  unit: string;
+  suggested: number;
+  quoted: number;
+  difference: number;
+}
+
+export interface QuoteControl {
+  tier: { upToPeople: number; profitPct: number };
+  tierLabel: string;
+  rows: QuoteControlRow[];
 }
 
 export interface Quote {
@@ -702,16 +810,16 @@ export interface Quote {
   eventDate: string | null;
   saleType: string | null;
   peopleCount: number | null;
+  channel: PriceType;
+  /** Recargo sobre el precio de carta, como fracción. */
+  extraPct: number;
+  /** Fracción; negativa = recargo. */
   discountPct: number;
-  extraTransport: number;
-  extraPackaging: number;
-  extraStaff: number;
-  extraOvertime: number;
-  extraOther: number;
+  packagingManual?: Record<string, number>;
   docType?: string;
   menuName?: string | null;
-  /** Total manual que se muestra al cliente (llega como número o texto numérico). */
-  totalOverride?: number | string | null;
+  /** Precio final acordado: manda sobre el total calculado. */
+  totalOverride?: number | null;
   validityDays?: number;
   depositPct?: number;
   infoLines?: string | null;
@@ -719,17 +827,30 @@ export interface Quote {
   updatedAt: string;
   customer?: { id: string; name: string } | null;
   items: QuoteItem[];
+  extras: QuoteExtra[];
   totals: QuoteTotals;
+  breakdown: QuoteBreakdown;
+  control?: QuoteControl | null;
 }
 
 export interface QuoteItemRequest {
   productId: string;
   channel: PriceType;
   quantity: number;
-  unitPrice?: number;
+  /** Precio manual; vacío = precio de carta del canal + % extra. */
+  manualPrice?: number;
   docLabel?: string;
   docDetail?: string;
   docOptions?: string[];
+}
+
+export interface QuoteExtraRequest {
+  kind: QuoteExtraKind;
+  concept?: string;
+  quantity: number;
+  unit?: string;
+  unitCost?: number;
+  manualPrice?: number;
 }
 
 export interface CreateQuoteRequest {
@@ -739,12 +860,11 @@ export interface CreateQuoteRequest {
   eventDate?: string;
   saleType?: string;
   peopleCount?: number;
+  channel?: PriceType;
+  extraPct?: number;
   discountPct?: number;
-  extraTransport?: number;
-  extraPackaging?: number;
-  extraStaff?: number;
-  extraOvertime?: number;
-  extraOther?: number;
+  extras?: QuoteExtraRequest[];
+  packagingManual?: Record<string, number>;
   docType?: string;
   menuName?: string;
   totalOverride?: number;
@@ -755,6 +875,49 @@ export interface CreateQuoteRequest {
 }
 
 export type UpdateQuoteRequest = Partial<Omit<CreateQuoteRequest, "businessLineId">>;
+
+/** Resultado de calcular sin guardar. */
+export interface QuotePreview extends QuoteBreakdown {
+  totals: QuoteTotals;
+  hourlyRate: number;
+  control: QuoteControl | null;
+}
+
+export type QuotePackagingDriver = "SANDWICHES" | "EMPANADAS" | "SAUCE_POTS" | "GIFT_BOARDS";
+
+export interface QuoteProductMetric {
+  productId: string;
+  meatKg: number;
+  figazzas: number;
+  sauces: number;
+  isSandwich: boolean;
+  isEmpanada: boolean;
+}
+
+export interface QuotePackagingRule {
+  id: string;
+  name: string;
+  unit: string;
+  drivers: { driver: QuotePackagingDriver; perUnits: number }[];
+  components: { productId?: string | null; label?: string | null; fixedCost?: number | null }[];
+}
+
+export interface QuoteReferenceTier {
+  upToPeople: number;
+  meatKg: number;
+  empanadas: number;
+  figazzas: number;
+  sauces: number;
+  profitPct: number;
+}
+
+export interface QuoteSettings {
+  businessLineId: string;
+  productMetrics: QuoteProductMetric[];
+  packagingRules: QuotePackagingRule[];
+  tiers: QuoteReferenceTier[];
+  configured: boolean;
+}
 
 export interface OrderItem {
   id: string;

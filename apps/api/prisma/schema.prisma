@@ -19,6 +19,7 @@ model BusinessLine {
   operationalParameters OperationalParameters?
   productionPlans       ProductionPlan[]
   quotes                Quote[]
+  quoteSettings         QuoteSettings?
   cashMovements         CashMovement[]
   stockLocations        StockLocation[]
   cashSnapshots         CashSnapshot[]
@@ -294,52 +295,98 @@ model ProductionPlanLine {
 }
 
 model Quote {
-  id             String       @id @default(uuid())
-  businessLineId String
-  customerId     String?
-  clientName     String?
-  eventDate      DateTime?
-  saleType       String?
-  peopleCount    Int?
-  discountPct    Float        @default(0)
-  extraTransport Decimal      @default(0)
-  extraPackaging Decimal      @default(0)
-  extraStaff     Decimal      @default(0)
-  extraOvertime  Decimal      @default(0)
-  extraOther     Decimal      @default(0)
+  id              String       @id @default(uuid())
+  businessLineId  String
+  customerId      String?
+  clientName      String?
+  eventDate       DateTime?
+  saleType        String?
+  peopleCount     Int?
+  discountPct     Float        @default(0)
+  /// Canal de venta del presupuesto (catering, mayorista, minorista, fabrica); cada línea puede usar otro.
+  channel         String       @default("catering")
+  /// Recargo sobre el precio de carta del canal, como fracción (0.15 = +15%). Solo afecta precios automáticos.
+  extraPct        Float        @default(0)
+  /// Cantidades manuales de packaging: { [reglaId]: cantidad }. Sin clave = automático.
+  packagingManual Json         @default("{}")
   /// Tipo de documento para el cliente (hoy "EVENTO"); define el formato del presupuesto descargable.
-  docType        String       @default("EVENTO")
+  docType         String       @default("EVENTO")
   /// Nombre del menú que se muestra en el documento (ej: "Menú Mixto").
-  menuName       String?
+  menuName        String?
   /// Si se completa, es el total que se le muestra al cliente (ej: redondeado) en vez del calculado.
-  totalOverride  Decimal?
-  validityDays   Int          @default(7)
+  totalOverride   Decimal?
+  validityDays    Int          @default(7)
   /// Fracción de seña (0.5 = 50%).
-  depositPct     Float        @default(0.5)
+  depositPct      Float        @default(0.5)
   /// Viñetas de "Información general", una por línea. Admite {personas}, {validez} y {sena}.
-  infoLines      String?
-  createdAt      DateTime     @default(now())
-  updatedAt      DateTime     @updatedAt
-  businessLine   BusinessLine @relation(fields: [businessLineId], references: [id])
-  customer       Customer?    @relation(fields: [customerId], references: [id])
-  items          QuoteItem[]
+  infoLines       String?
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+  businessLine    BusinessLine @relation(fields: [businessLineId], references: [id])
+  customer        Customer?    @relation(fields: [customerId], references: [id])
+  items           QuoteItem[]
+  extras          QuoteExtra[]
 }
 
 model QuoteItem {
-  id        String  @id @default(uuid())
-  quoteId   String
-  productId String
-  channel   String
-  quantity  Float
-  unitPrice Decimal
+  id            String   @id @default(uuid())
+  quoteId       String
+  productId     String
+  channel       String
+  quantity      Float
+  /// Precio unitario final de la línea (guardado: lo que se cobra).
+  unitPrice     Decimal
+  /// Si se completa, manda sobre el precio de carta del canal (+ % extra).
+  manualPrice   Decimal?
+  /// Costo unitario de la receta al momento de guardar.
+  unitCost      Decimal  @default(0)
+  /// Comisión del canal (fracción) al momento de guardar.
+  commissionPct Float    @default(0)
+  sortOrder     Int      @default(0)
   /// Cómo se nombra en el documento (ej: "sándwiches"); si no, se usa el nombre del producto.
-  docLabel  String?
+  docLabel      String?
   /// Texto que sigue al nombre en el documento (ej: "figacitas caseras de bondiola…").
-  docDetail String?
+  docDetail     String?
   /// Sub-lista del documento (ej: sabores a elección).
-  docOptions String[] @default([])
-  quote     Quote   @relation(fields: [quoteId], references: [id])
-  product   Product @relation(fields: [productId], references: [id])
+  docOptions    String[] @default([])
+  quote         Quote    @relation(fields: [quoteId], references: [id])
+  product       Product  @relation(fields: [productId], references: [id])
+}
+
+/// Agregados (transporte, salsas, personal…) y packaging calculado de un presupuesto.
+model QuoteExtra {
+  id          String   @id @default(uuid())
+  quoteId     String
+  /// AGREGADO o PACKAGING.
+  section     String
+  /// TRANSPORTE, SALSAS, TABLA_REGALO, PERSONAL, HORAS_EXTRA, HORAS_EQUIPO, OTROS o PACKAGING.
+  kind        String
+  concept     String
+  /// Cantidad usada en el cálculo (en packaging: la automática o la manual).
+  quantity    Float
+  unit        String   @default("unidad")
+  unitCost    Decimal  @default(0)
+  /// Precio que se cobra por unidad (0 si el concepto no se cobra).
+  unitPrice   Decimal  @default(0)
+  /// Precio manual; sin valor = se cobra al costo.
+  manualPrice Decimal?
+  /// Packaging: id de la regla de QuoteSettings que lo generó.
+  ruleId      String?
+  sortOrder   Int      @default(0)
+  quote       Quote    @relation(fields: [quoteId], references: [id], onDelete: Cascade)
+
+  @@index([quoteId])
+}
+
+/// Parámetros del cotizador por línea de negocio: métricas por producto, reglas de packaging y tabla de sugeridos.
+model QuoteSettings {
+  id             String       @id @default(uuid())
+  businessLineId String       @unique
+  productMetrics Json         @default("[]")
+  packagingRules Json         @default("[]")
+  tiers          Json         @default("[]")
+  updatedAt      DateTime     @updatedAt
+  businessLine   BusinessLine @relation(fields: [businessLineId], references: [id])
 }
 
 model Price {
@@ -429,7 +476,7 @@ model Expense {
 
 /// Ingreso o egreso del flujo de caja (independiente de Order/Payment y Expense).
 model CashMovement {
-  id                  String               @id @default(uuid())
+  id                  String             @id @default(uuid())
   businessLineId      String
   date                DateTime
   type                CashMovementType
@@ -439,19 +486,19 @@ model CashMovement {
   counterparty        String?
   amount              Decimal
   paymentMethod       String?
-  status              CashMovementStatus   @default(SETTLED)
+  status              CashMovementStatus @default(SETTLED)
   /// Quién puso/cobró la plata: "Caja Alumo" o un socio.
-  payer               String               @default("Caja Alumo")
+  payer               String             @default("Caja Alumo")
   reimbursementStatus String?
   notes               String?
-  needsReview         Boolean              @default(false)
+  needsReview         Boolean            @default(false)
   /// Ruta del ticket/foto en Firebase Storage (null si no tiene).
   receiptPath         String?
   /// Clave de idempotencia para importaciones (ej. xlsx:alumo:<fila>).
-  externalKey         String?              @unique
-  createdAt           DateTime             @default(now())
-  updatedAt           DateTime             @updatedAt
-  businessLine        BusinessLine         @relation(fields: [businessLineId], references: [id])
+  externalKey         String?            @unique
+  createdAt           DateTime           @default(now())
+  updatedAt           DateTime           @updatedAt
+  businessLine        BusinessLine       @relation(fields: [businessLineId], references: [id])
 
   @@index([businessLineId, date])
 }

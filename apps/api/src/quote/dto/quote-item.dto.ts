@@ -12,11 +12,11 @@ export class QuoteItemDto {
   @Min(0.001, { message: "La cantidad debe ser mayor a 0" })
   quantity: number;
 
-  /** Si no se envía, el servidor completa el precio final del canal. */
+  /** Precio manual. Si no se envía (o es 0), el servidor usa el precio de carta del canal + el % extra del presupuesto. */
   @IsOptional()
   @IsNumber()
   @Min(0)
-  unitPrice?: number;
+  manualPrice?: number;
 
   /** Cómo se nombra en el documento al cliente (ej: "sándwiches"). */
   @IsOptional()
