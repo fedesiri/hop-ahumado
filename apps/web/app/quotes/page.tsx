@@ -97,8 +97,8 @@ function QuotesContent() {
       <div className="ha-page-header">
         <h1 className="ha-pagetitle">Presupuestos</h1>
         <div style={{ display: "flex", gap: 8 }}>
-          <button className="ha-btn ha-btn--secondary" onClick={() => setSettingsOpen(true)} disabled={!selectedLineId} title="Reglas de packaging y tabla de sugeridos">
-            <Settings2 size={15} /> Packaging y sugeridos
+          <button className="ha-btn ha-btn--secondary" onClick={() => setSettingsOpen(true)} disabled={!selectedLineId} title="Qué packaging se suma solo y cuánta comida se sugiere por invitados">
+            <Settings2 size={15} /> Configurar packaging
           </button>
           <button className="ha-btn ha-btn--primary" onClick={openCreate} disabled={!selectedLineId}>
             <Plus size={15} /> Nuevo presupuesto
@@ -122,7 +122,7 @@ function QuotesContent() {
             <li>Tocá <strong>Guardar</strong>. Con <strong>PDF / imagen</strong> armás el documento para el cliente.</li>
           </ol>
           <p style={{ margin: 0 }}>
-            Las reglas de packaging y la tabla de sugeridos se configuran en <strong>Packaging y sugeridos</strong>.
+            El packaging automático y las cantidades sugeridas se configuran en <strong>Configurar packaging</strong>.
           </p>
         </div>
       </ScreenInfoPanel>
@@ -156,7 +156,11 @@ function QuotesContent() {
                     <td>{q.items.length}</td>
                     <td><b>{formatCurrency(q.totals.total)}</b></td>
                     <td>{q.totals.pricePerPerson != null ? formatCurrency(q.totals.pricePerPerson) : "—"}</td>
-                    <td title={q.totals.statusText}>{q.totals.status ? `${q.totals.status === "PIERDE" ? "🔴" : q.totals.status === "BAJA" ? "🟡" : "🟢"} ${formatCurrency(q.totals.ganancia)} (${Math.round(q.totals.gananciaPct * 100)}%)` : "—"}</td>
+                    <td title={q.totals.costComplete ? q.totals.statusText : "Este presupuesto no tiene los costos guardados"}>
+                      {q.totals.costComplete && q.totals.status
+                        ? <span style={{ color: q.totals.status === "PIERDE" ? "var(--ha-red)" : q.totals.status === "BAJA" ? "var(--ha-amber-deep)" : "var(--ha-green)", fontWeight: 600 }}>{formatCurrency(q.totals.ganancia)}</span>
+                        : <span style={{ color: "var(--ha-text-3)" }}>sin costos</span>}
+                    </td>
                     <td style={{ textAlign: "right" }}>
                       <div style={{ display: "flex", justifyContent: "flex-end", gap: 6 }}>
                         <button className="pc-btn pc-btn--ghost pc-btn--sm" onClick={() => setDocQuote(q)} title="PDF e imagen para mandarle al cliente">
@@ -203,7 +207,7 @@ function QuotesContent() {
                   </div>
                   <div>
                     <div className="ha-kv__l">Ganancia</div>
-                    <div className="ha-kv__v">{q.totals.status ? `${q.totals.status === "PIERDE" ? "🔴" : q.totals.status === "BAJA" ? "🟡" : "🟢"} ${Math.round(q.totals.gananciaPct * 100)}%` : "—"}</div>
+                    <div className="ha-kv__v">{q.totals.costComplete && q.totals.status ? formatCurrency(q.totals.ganancia) : "sin costos"}</div>
                   </div>
                 </div>
                 <div className="ha-ordcard__actions">
