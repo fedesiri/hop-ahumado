@@ -776,6 +776,8 @@ export interface QuoteTotals {
   costoTotal: number;
   ganancia: number;
   gananciaPct: number;
+  /** false = falta el costo de algún producto: no mostrar la ganancia. */
+  costComplete: boolean;
   status: QuoteStatus;
   statusText: string;
 }

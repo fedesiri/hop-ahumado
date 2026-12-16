@@ -39,8 +39,8 @@ type DraftItem = {
 /** Conceptos fijos del paso 3, en el orden del Excel. "Otros" admite varias filas. */
 const STANDARD_EXTRAS: { kind: Exclude<QuoteExtraKind, "OTROS">; concept: string; unit: string; hourly: boolean; charged: boolean; help: string }[] = [
   { kind: "TRANSPORTE", concept: "Transporte", unit: "viaje", hourly: false, charged: true, help: "Costo y precio del traslado." },
-  { kind: "SALSAS", concept: "Salsas", unit: "pote", hourly: false, charged: true, help: "Cada unidad es un pote. El pote, la etiqueta y la bolsa se suman solos en el paso 4." },
-  { kind: "TABLA_REGALO", concept: "Tabla de regalo (la paga el cliente)", unit: "unidad", hourly: false, charged: true, help: "Se cobra al costo, como un presente de Alumo. Su packaging se suma solo en el paso 4." },
+  { kind: "SALSAS", concept: "Salsas", unit: "pote", hourly: false, charged: true, help: "Cada unidad es un pote. El pote, la etiqueta y la bolsa se suman solos en Packaging." },
+  { kind: "TABLA_REGALO", concept: "Tabla de regalo (la paga el cliente)", unit: "unidad", hourly: false, charged: true, help: "Se cobra al costo, como un presente de Alumo. Su packaging se suma solo en Packaging." },
   { kind: "PERSONAL", concept: "Personal adicional", unit: "hs", hourly: false, charged: true, help: "Cargar solo si hace falta." },
   { kind: "HORAS_EXTRA", concept: "Horas extra cobradas al cliente", unit: "hs-hombre", hourly: true, charged: true, help: "El costo es la tarifa operativa por hora. Para cobrar otro precio, escribilo en “Precio unit.”." },
   { kind: "HORAS_EQUIPO", concept: "Horas del equipo en el evento (no se cobran)", unit: "hs-hombre", hourly: true, charged: false, help: "No suma al precio. Muestra cuánta estructura usa el evento." },
@@ -112,6 +112,9 @@ export function QuoteFormModal({
     }
     return base;
   });
+  const [activeKinds, setActiveKinds] = useState<string[]>(
+    STANDARD_EXTRAS.filter((d) => (quote?.extras ?? []).some((e) => e.section === "AGREGADO" && e.kind === d.kind)).map((d) => d.kind),
+  );
   const [others, setOthers] = useState<OtherRow[]>(
     (quote?.extras ?? [])
       .filter((e) => e.section === "AGREGADO" && e.kind === "OTROS")
@@ -133,6 +136,7 @@ export function QuoteFormModal({
   const [depositPct, setDepositPct] = useState(String(Math.round((quote?.depositPct ?? 0.5) * 100)));
   const [infoLines, setInfoLines] = useState(quote?.infoLines && quote.infoLines.trim() ? quote.infoLines : defaultInfoText(quote?.docType ?? DEFAULT_DOC_TYPE));
 
+  const [showPack, setShowPack] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [preview, setPreview] = useState<QuotePreview | null>(null);
   const [calculating, setCalculating] = useState(false);
@@ -275,345 +279,394 @@ export function QuoteFormModal({
   };
 
   const t = preview?.totals;
-  const statusColor = t?.status === "PIERDE" ? "var(--ha-red)" : t?.status === "BAJA" ? "#b7791f" : "inherit";
+  const costKnown = !!t && t.costComplete;
+  const profitClass = !costKnown ? "qf-profit--na" : t!.status === "PIERDE" ? "qf-profit--bad" : t!.status === "BAJA" ? "qf-profit--low" : "qf-profit--ok";
+  const productsMissingCost = (preview?.lines ?? []).filter((l) => !(l.unitCost && l.unitCost > 0)).map((l) => l.name);
+  const missingPackCost = preview?.packagingMeta.some((m) => m.missingCost) ?? false;
+  const stdVisible = STANDARD_EXTRAS.filter((d) => activeKinds.includes(d.kind));
+  const stdHidden = STANDARD_EXTRAS.filter((d) => !activeKinds.includes(d.kind));
+  const addKind = (kind: string) => {
+    setActiveKinds((prev) => [...prev, kind]);
+    setStd((prev) => ({ ...prev, [kind]: { ...prev[kind], qty: prev[kind].qty || "1" } }));
+  };
+  const removeKind = (kind: string) => {
+    setActiveKinds((prev) => prev.filter((k) => k !== kind));
+    setStd((prev) => ({ ...prev, [kind]: { qty: "", cost: "", price: "" } }));
+  };
 
   return (
     <div className="ha-modal-backdrop" onClick={onClose}>
-      <div className="ha-modal" style={{ maxWidth: 980 }} onClick={(e) => e.stopPropagation()}>
+      <div className="ha-modal qf-modal" onClick={(e) => e.stopPropagation()}>
         <div className="ha-modal__head">
           <span className="ha-modal__title">{editing ? "Editar presupuesto" : "Nuevo presupuesto"}</span>
           <button className="ha-iconbtn" onClick={onClose} aria-label="Cerrar"><X size={18} /></button>
         </div>
 
         <div className="ha-modal__body">
-          {/* RESUMEN: siempre a la vista */}
-          <div style={{ position: "sticky", top: -1, zIndex: 3, background: "var(--ha-surface, #fff)", paddingBottom: 10, marginBottom: 10, borderBottom: "1px solid var(--ha-border, rgba(0,0,0,0.1))" }}>
-            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(130px, 1fr))", gap: 8 }}>
-              <div className="rc-resrow"><span className="rc-resrow__n"><b>Total a cobrar</b></span><span className="rc-resrow__v"><b>{t ? formatCurrency(t.total) : "—"}</b></span></div>
-              <div className="rc-resrow"><span className="rc-resrow__n">Por persona</span><span className="rc-resrow__v">{t?.pricePerPerson != null ? formatCurrency(t.pricePerPerson) : "—"}</span></div>
-              <div className="rc-resrow"><span className="rc-resrow__n">Costo total</span><span className="rc-resrow__v">{t ? formatCurrency(t.costoTotal) : "—"}</span></div>
-              <div className="rc-resrow"><span className="rc-resrow__n">Ganancia</span><span className="rc-resrow__v" style={{ color: statusColor }}>{t ? formatCurrency(t.ganancia) : "—"}</span></div>
-              <div className="rc-resrow"><span className="rc-resrow__n">Ganancia s/ costo</span><span className="rc-resrow__v" style={{ color: statusColor }}>{t ? pct(t.gananciaPct) : "—"}</span></div>
-            </div>
-            <div style={{ fontSize: 12, marginTop: 6, color: statusColor }}>
-              {calculating ? "Calculando…" : t?.statusText || "Cargá productos para ver el total y la ganancia."}
-            </div>
-          </div>
-
           {drift != null && (
-            <div style={{ fontSize: 12, padding: "8px 10px", border: "1px solid #b7791f", borderRadius: 7, marginBottom: 12 }}>
-              Con los precios y costos de hoy este presupuesto da {formatCurrency(drift)} y lo guardaste en {formatCurrency(savedTotal)}. Si guardás, se actualiza con los valores de hoy.
+            <div className="qf-card" style={{ borderColor: "var(--ha-amber)", background: "var(--ha-amber-soft)", fontSize: 13 }}>
+              Con los precios y costos de hoy este presupuesto da <b>{formatCurrency(drift)}</b>; lo guardaste en <b>{formatCurrency(savedTotal)}</b>. Si guardás, se actualiza con los valores de hoy.
             </div>
           )}
 
-          {/* PASO 1 */}
-          <div className="rc-card__title" style={sectionTitle}>Paso 1 · Datos del evento</div>
-          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12, marginBottom: 12 }}>
-            <div className="ha-field">
-              <label className="ha-label">Cliente existente</label>
-              <select className="ha-input ha-select" value={customerId} onChange={(e) => setCustomerId(e.target.value)}>
-                <option value="">Sin cliente (usar nombre libre)</option>
-                {customers.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-              </select>
-            </div>
-            <div className="ha-field">
-              <label className="ha-label">Nombre del cliente / evento</label>
-              <input className="ha-input" placeholder="Ej: Cumpleaños Fede" value={clientName} onChange={(e) => setClientName(e.target.value)} />
-            </div>
-          </div>
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))", gap: 12, marginBottom: 18 }}>
-            <div className="ha-field">
-              <label className="ha-label">Fecha del evento</label>
-              <input type="date" className="ha-input" value={eventDate} onChange={(e) => setEventDate(e.target.value)} />
-            </div>
-            <div className="ha-field">
-              <label className="ha-label">Cantidad de personas</label>
-              <input type="number" className="ha-input" min={1} step={1} value={people} onChange={(e) => setPeople(e.target.value)} />
-            </div>
-            <div className="ha-field">
-              <label className="ha-label">Tipo de evento</label>
-              <input className="ha-input" placeholder="Cumpleaños, empresa…" value={saleType} onChange={(e) => setSaleType(e.target.value)} />
-            </div>
-            <div className="ha-field">
-              <label className="ha-label">Canal de venta</label>
-              <select className="ha-input ha-select" value={channel} onChange={(e) => setChannel(e.target.value as PriceType)}>
-                {PRICE_TYPES.map((p) => <option key={p} value={p}>{PRICE_TYPE_LABELS[p]}</option>)}
-              </select>
-            </div>
-            <div className="ha-field">
-              <label className="ha-label">% extra sobre el precio del canal</label>
-              <input type="number" className="ha-input" step={1} placeholder="0" value={extraPct} onChange={(e) => setExtraPct(e.target.value)} />
-            </div>
-          </div>
+          <div className="qf-layout">
+            {/* ───────── Columna principal ───────── */}
+            <div>
+              {/* 1 · Datos */}
+              <section className="qf-card">
+                <div className="qf-card__head">
+                  <div>
+                    <h3 className="qf-card__title"><span className="qf-num">1</span> ¿Para quién y para cuándo?</h3>
+                  </div>
+                </div>
+                <div className="qf-grid" style={{ marginBottom: 12 }}>
+                  <div>
+                    <label className="qf-lbl">Cliente</label>
+                    <select className="qf-in" value={customerId} onChange={(e) => setCustomerId(e.target.value)}>
+                      <option value="">Cliente nuevo (escribo el nombre)</option>
+                      {customers.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                    </select>
+                  </div>
+                  {!customerId && (
+                    <div>
+                      <label className="qf-lbl">Nombre del cliente o del evento</label>
+                      <input className="qf-in" placeholder="Ej: Cumpleaños de Silvana" value={clientName} onChange={(e) => setClientName(e.target.value)} />
+                    </div>
+                  )}
+                </div>
+                <div className="qf-grid">
+                  <div>
+                    <label className="qf-lbl">Fecha del evento</label>
+                    <input type="date" className="qf-in" value={eventDate} onChange={(e) => setEventDate(e.target.value)} />
+                  </div>
+                  <div>
+                    <label className="qf-lbl">Cantidad de personas</label>
+                    <input type="number" className="qf-in" min={1} step={1} value={people} onChange={(e) => setPeople(e.target.value)} />
+                  </div>
+                  <div>
+                    <label className="qf-lbl">Tipo de evento</label>
+                    <input className="qf-in" placeholder="Cumpleaños, empresa…" value={saleType} onChange={(e) => setSaleType(e.target.value)} />
+                  </div>
+                </div>
+              </section>
 
-          {/* PASO 2 */}
-          <div className="rc-card__title" style={sectionTitle}>Paso 2 · Productos</div>
-          <div style={stepHelp}>Elegí el producto y la cantidad. El precio sale solo (precio de carta del canal + % extra). Si necesitás otro, escribilo en “Precio manual”.</div>
-          {items.length > 0 && (
-            <div className="ps-tablewrap" style={{ marginBottom: 10 }}>
-              <table className="rc-table">
-                <thead>
-                  <tr>
-                    <th>Producto</th>
-                    <th>Cantidad</th>
-                    <th>Canal</th>
-                    <th>Precio unit.</th>
-                    <th>Precio manual</th>
-                    <th>Subtotal</th>
-                    <th>Costo total</th>
-                    <th>Ganancia</th>
-                    <th>Aviso</th>
-                    <th style={{ width: 90 }} />
-                  </tr>
-                </thead>
-                <tbody>
-                  {items.map((it, i) => {
-                    const line = lineFor(i);
-                    const unit = productsById.get(it.productId)?.unit;
-                    return (
-                      <Fragment key={i}>
-                        <tr>
-                          <td>{it.productName}{unit ? <span style={{ color: "var(--ha-text-3)", fontSize: 11 }}> · {String(unit).toLowerCase()}</span> : null}</td>
-                          <td><input type="number" className="rc-finput" style={cell} min={0} step={0.5} value={it.quantity} onChange={(e) => patchItem(i, { quantity: e.target.value })} /></td>
-                          <td>
-                            <select className="rc-fsel2" style={cell} value={it.channel} onChange={(e) => patchItem(i, { channel: e.target.value as PriceType })} title="Canal distinto al del presupuesto (opcional)">
-                              {PRICE_TYPES.map((p) => <option key={p} value={p}>{PRICE_TYPE_LABELS[p]}{p !== channel ? " ★" : ""}</option>)}
-                            </select>
-                          </td>
-                          <td>{line?.unitPrice != null ? formatCurrency(line.unitPrice) : "—"}</td>
-                          <td><input type="number" className="rc-finput" style={cell} min={0} placeholder="auto" value={it.manualPrice} onChange={(e) => patchItem(i, { manualPrice: e.target.value })} /></td>
-                          <td>{line ? formatCurrency(line.subtotal) : "—"}</td>
-                          <td>{line ? formatCurrency(line.costTotal) : "—"}</td>
-                          <td>{line ? pct(line.marginPct) : "—"}</td>
-                          <td style={{ fontSize: 12 }}>{line?.warningText ?? ""}</td>
-                          <td style={{ whiteSpace: "nowrap" }}>
-                            <button className="pc-btn pc-btn--ghost pc-btn--sm" onClick={() => setTextIndex(textIndex === i ? null : i)} title="Cómo se lee en el PDF para el cliente">
-                              {it.docLabel || it.docDetail || it.docOptions.length ? "✎ Texto" : "＋ Texto"}
-                            </button>
-                            <button className="rc-xbtn" onClick={() => removeItem(i)} aria-label="Quitar línea"><X size={14} /></button>
-                          </td>
-                        </tr>
-                        {textIndex === i && (
-                          <tr>
-                            <td colSpan={10} style={{ background: "var(--ha-surface-2, rgba(0,0,0,0.03))" }}>
-                              <div style={{ display: "grid", gap: 8, padding: "6px 0" }}>
-                                <div style={{ fontSize: 12, color: "var(--ha-text-3)" }}>
-                                  Así se lee en el presupuesto del cliente: <b>{it.quantity} {it.docLabel || it.productName}</b> {it.docDetail}
-                                </div>
-                                <div style={{ display: "grid", gridTemplateColumns: "1fr 2fr", gap: 8 }}>
-                                  <input className="ha-input" placeholder='Nombre (ej: "sándwiches")' value={it.docLabel} onChange={(e) => patchItem(i, { docLabel: e.target.value })} />
-                                  <input className="ha-input" placeholder='Detalle (ej: "(figacitas caseras de bondiola)")' value={it.docDetail} onChange={(e) => patchItem(i, { docDetail: e.target.value })} />
-                                </div>
-                                <textarea className="ha-input" rows={3} placeholder="Opciones, una por línea (ej: los sabores a elección). Opcional." value={it.docOptions.join("\n")} onChange={(e) => patchItem(i, { docOptions: e.target.value.split("\n") })} />
+              {/* 2 · Productos */}
+              <section className="qf-card">
+                <div className="qf-card__head">
+                  <div>
+                    <h3 className="qf-card__title"><span className="qf-num">2</span> ¿Qué le vas a servir?</h3>
+                    <p className="qf-sub">Elegí los productos. El precio sale de la lista de precios; si querés otro, escribilo en la línea.</p>
+                  </div>
+                </div>
+
+                <div className="qf-strip">
+                  <div>
+                    <label className="qf-lbl">Lista de precios</label>
+                    <select className="qf-in" value={channel} onChange={(e) => setChannel(e.target.value as PriceType)}>
+                      {PRICE_TYPES.map((p) => <option key={p} value={p}>{PRICE_TYPE_LABELS[p]}</option>)}
+                    </select>
+                  </div>
+                  <div style={{ minWidth: 190 }}>
+                    <label className="qf-lbl">Recargo sobre la lista (%)</label>
+                    <input type="number" className="qf-in" step={1} placeholder="0" value={extraPct} onChange={(e) => setExtraPct(e.target.value)} />
+                  </div>
+                  <div className="qf-hint" style={{ flex: 1, minWidth: 200 }}>Ejemplo: con 15% un producto de $1.000 en lista se presupuesta a $1.150.</div>
+                </div>
+
+                {items.length > 0 && (
+                  <div>
+                    <div className="qf-line qf-line--head">
+                      <span>Producto</span><span>Cantidad</span><span>Precio unit.</span><span style={{ textAlign: "right" }}>Subtotal</span><span />
+                    </div>
+                    {items.map((it, i) => {
+                      const line = lineFor(i);
+                      const unit = productsById.get(it.productId)?.unit;
+                      const bad = line && line.warning !== "OK";
+                      return (
+                        <Fragment key={i}>
+                          <div className="qf-line">
+                            <div className="qf-line__name">
+                              {it.productName}
+                              {unit ? <span className="qf-hint"> · {String(unit).toLowerCase()}</span> : null}
+                              {it.channel !== channel && <span className="qf-hint"> · lista {PRICE_TYPE_LABELS[it.channel]}</span>}
+                            </div>
+                            <input type="number" className="qf-in" min={0} step={0.5} value={it.quantity} onChange={(e) => patchItem(i, { quantity: e.target.value })} aria-label="Cantidad" />
+                            <input
+                              type="number" className="qf-in" min={0} aria-label="Precio unitario"
+                              placeholder={line?.unitPrice != null ? formatCurrency(line.unitPrice) : "—"}
+                              value={it.manualPrice}
+                              onChange={(e) => patchItem(i, { manualPrice: e.target.value })}
+                              title="Dejalo vacío para usar el precio de la lista"
+                            />
+                            <div className="qf-line__sub">{line ? formatCurrency(line.subtotal) : "—"}</div>
+                            <button className="qf-x" onClick={() => removeItem(i)} aria-label="Quitar producto"><X size={15} /></button>
+                            {line && (
+                              <div className="qf-line__meta">
+                                {bad ? <span className={line.warning === "GANANCIA_BAJA" ? "qf-warn--soft" : "qf-warn"}>{line.warningText}</span>
+                                  : line.unitCost ? <>Te cuesta {formatCurrency(line.costTotal)} · ganás {pct(line.marginPct)} sobre el costo</> : null}
+                                {bad && line.unitCost ? <> · te cuesta {formatCurrency(line.costTotal)}</> : null}
+                                {" "}
+                                <button className="qf-chip" style={{ padding: "1px 8px", fontSize: 12 }} onClick={() => setTextIndex(textIndex === i ? null : i)}>
+                                  {it.docLabel || it.docDetail || it.docOptions.length ? "✎ Texto del PDF" : "＋ Texto del PDF"}
+                                </button>
                               </div>
-                            </td>
-                          </tr>
-                        )}
-                      </Fragment>
-                    );
-                  })}
-                  <tr>
-                    <td><b>Subtotal productos</b></td><td colSpan={4} />
-                    <td><b>{t ? formatCurrency(t.subtotalProductos) : "—"}</b></td>
-                    <td><b>{t ? formatCurrency(t.costProductos) : "—"}</b></td>
-                    <td colSpan={3} />
-                  </tr>
-                </tbody>
-              </table>
-            </div>
-          )}
-          <div className="rc-addrow" style={{ marginBottom: 6 }}>
-            <div className="rc-ff" style={{ flex: 2, minWidth: 160 }}>
-              <label>Producto</label>
-              <select className="rc-fsel2" style={{ width: "100%" }} value={newProductId} onChange={(e) => setNewProductId(e.target.value)}>
-                <option value="">Elegí un producto</option>
-                {products.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-              </select>
-            </div>
-            <div className="rc-ff" style={{ width: 110 }}>
-              <label>Cantidad</label>
-              <input type="number" className="rc-finput" style={{ width: "100%" }} min={0.001} step={0.5} value={newQty} onChange={(e) => setNewQty(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") addItem(); }} />
-            </div>
-            <button className="pc-btn pc-btn--primary" style={{ height: 40, alignSelf: "flex-end" }} onClick={addItem}><Plus size={14} /> Agregar</button>
-          </div>
-          <div style={{ fontSize: 11, color: "var(--ha-text-3)", marginBottom: 18 }}>★ = canal distinto al del presupuesto.</div>
+                            )}
+                          </div>
+                          {textIndex === i && (
+                            <div style={{ background: "var(--ha-bg-raised)", borderRadius: 8, padding: 12, display: "grid", gap: 8, marginBottom: 8 }}>
+                              <div className="qf-hint">Así se lee en el PDF del cliente: <b>{it.quantity} {it.docLabel || it.productName}</b> {it.docDetail}</div>
+                              <div className="qf-grid qf-grid--2">
+                                <input className="qf-in" placeholder='Nombre (ej: "sándwiches")' value={it.docLabel} onChange={(e) => patchItem(i, { docLabel: e.target.value })} />
+                                <input className="qf-in" placeholder='Detalle (ej: "(figacitas caseras)")' value={it.docDetail} onChange={(e) => patchItem(i, { docDetail: e.target.value })} />
+                              </div>
+                              <textarea className="qf-in" style={{ height: "auto", padding: 10 }} rows={2} placeholder="Opciones, una por línea (ej: sabores a elección). Opcional." value={it.docOptions.join("\n")} onChange={(e) => patchItem(i, { docOptions: e.target.value.split("\n") })} />
+                            </div>
+                          )}
+                        </Fragment>
+                      );
+                    })}
+                  </div>
+                )}
 
-          {/* PASO 3 */}
-          <div className="rc-card__title" style={sectionTitle}>Paso 3 · Agregados (transporte, salsas, tabla de regalo, personal)</div>
-          <div style={stepHelp}>Completá cantidad y costo. Si no ponés “Precio unit.”, se cobra al costo.</div>
-          <div className="ps-tablewrap" style={{ marginBottom: 10 }}>
-            <table className="rc-table">
-              <thead>
-                <tr><th>Concepto</th><th>Cantidad</th><th>Unidad</th><th>Costo unit.</th><th>Precio unit. (opcional)</th><th>Subtotal</th><th>Costo total</th></tr>
-              </thead>
-              <tbody>
-                {STANDARD_EXTRAS.map((def) => {
+                <div style={{ display: "flex", gap: 10, alignItems: "flex-end", flexWrap: "wrap", borderTop: items.length ? "1px solid var(--ha-border)" : "none", paddingTop: items.length ? 14 : 0 }}>
+                  <div style={{ flex: 1, minWidth: 220 }}>
+                    <label className="qf-lbl">Agregar producto</label>
+                    <select className="qf-in" value={newProductId} onChange={(e) => setNewProductId(e.target.value)}>
+                      <option value="">Elegí un producto…</option>
+                      {products.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+                    </select>
+                  </div>
+                  <div style={{ width: 110 }}>
+                    <label className="qf-lbl">Cantidad</label>
+                    <input type="number" className="qf-in" min={0.001} step={0.5} value={newQty} onChange={(e) => setNewQty(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") addItem(); }} />
+                  </div>
+                  <button className="ha-btn ha-btn--primary" style={{ height: 38 }} onClick={addItem}><Plus size={14} /> Agregar</button>
+                </div>
+              </section>
+
+              {/* 3 · Extras */}
+              <section className="qf-card">
+                <div className="qf-card__head">
+                  <div>
+                    <h3 className="qf-card__title"><span className="qf-num">3</span> Extras del evento</h3>
+                    <p className="qf-sub">Solo agregá lo que haga falta. Si no ponés “Le cobramos”, se cobra al costo.</p>
+                  </div>
+                </div>
+
+                {stdVisible.map((def) => {
                   const row = std[def.kind];
                   const calc = agregadoFor(def.kind);
                   const setRow = (patch: Partial<StdRow>) => setStd((prev) => ({ ...prev, [def.kind]: { ...prev[def.kind], ...patch } }));
                   return (
-                    <tr key={def.kind} title={def.help}>
-                      <td>{def.concept}<div style={{ fontSize: 11, color: "var(--ha-text-3)" }}>{def.help}</div></td>
-                      <td><input type="number" className="rc-finput" style={cell} min={0} step={1} value={row.qty} onChange={(e) => setRow({ qty: e.target.value })} /></td>
-                      <td>{def.unit}</td>
-                      <td><input type="number" className="rc-finput" style={cell} min={0} placeholder={def.hourly && preview ? formatCurrency(preview.hourlyRate) : "0"} value={row.cost} onChange={(e) => setRow({ cost: e.target.value })} /></td>
-                      <td>{def.charged ? <input type="number" className="rc-finput" style={cell} min={0} placeholder="al costo" value={row.price} onChange={(e) => setRow({ price: e.target.value })} /> : <span style={{ color: "var(--ha-text-3)" }}>no se cobra</span>}</td>
-                      <td>{calc ? formatCurrency(calc.subtotal) : "—"}</td>
-                      <td>{calc ? formatCurrency(calc.costTotal) : "—"}</td>
-                    </tr>
+                    <div key={def.kind} className="qf-extra">
+                      <div>
+                        <div className="qf-line__name">{def.concept}</div>
+                        <div className="qf-hint">{def.help}{calc ? ` · total ${formatCurrency(calc.subtotal)}` : ""}</div>
+                      </div>
+                      <div>
+                        <label className="qf-lbl">Cantidad ({def.unit})</label>
+                        <input type="number" className="qf-in" min={0} value={row.qty} onChange={(e) => setRow({ qty: e.target.value })} />
+                      </div>
+                      <div>
+                        <label className="qf-lbl">Nos cuesta (c/u)</label>
+                        <input type="number" className="qf-in" min={0} placeholder={def.hourly && preview ? formatCurrency(preview.hourlyRate) : "0"} value={row.cost} onChange={(e) => setRow({ cost: e.target.value })} />
+                      </div>
+                      <div>
+                        <label className="qf-lbl">Le cobramos (c/u)</label>
+                        {def.charged
+                          ? <input type="number" className="qf-in" min={0} placeholder="igual al costo" value={row.price} onChange={(e) => setRow({ price: e.target.value })} />
+                          : <div className="qf-hint" style={{ height: 38, display: "flex", alignItems: "center" }}>no se cobra</div>}
+                      </div>
+                      <button className="qf-x" onClick={() => removeKind(def.kind)} aria-label="Quitar"><X size={15} /></button>
+                    </div>
                   );
                 })}
+
                 {others.map((o, i) => {
                   const nth = othersWithQty.findIndex((x) => x.i === i);
                   const calc = nth >= 0 ? agregadoFor("OTROS", nth) : undefined;
                   const setO = (patch: Partial<OtherRow>) => setOthers((prev) => prev.map((x, idx) => (idx === i ? { ...x, ...patch } : x)));
                   return (
-                    <tr key={`o${i}`}>
-                      <td>
-                        <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
-                          <input className="rc-finput" style={{ width: "100%" }} placeholder="Concepto (ej: alquiler de mesas)" value={o.concept} onChange={(e) => setO({ concept: e.target.value })} />
-                          <button className="rc-xbtn" onClick={() => setOthers((prev) => prev.filter((_, idx) => idx !== i))} aria-label="Quitar"><X size={14} /></button>
-                        </div>
-                      </td>
-                      <td><input type="number" className="rc-finput" style={cell} min={0} value={o.qty} onChange={(e) => setO({ qty: e.target.value })} /></td>
-                      <td><input className="rc-finput" style={cell} value={o.unit} onChange={(e) => setO({ unit: e.target.value })} /></td>
-                      <td><input type="number" className="rc-finput" style={cell} min={0} value={o.cost} onChange={(e) => setO({ cost: e.target.value })} /></td>
-                      <td><input type="number" className="rc-finput" style={cell} min={0} placeholder="al costo" value={o.price} onChange={(e) => setO({ price: e.target.value })} /></td>
-                      <td>{calc ? formatCurrency(calc.subtotal) : "—"}</td>
-                      <td>{calc ? formatCurrency(calc.costTotal) : "—"}</td>
-                    </tr>
+                    <div key={`o${i}`} className="qf-extra">
+                      <div>
+                        <label className="qf-lbl">Concepto</label>
+                        <input className="qf-in" placeholder="Ej: alquiler de mesas" value={o.concept} onChange={(e) => setO({ concept: e.target.value })} />
+                        {calc && <div className="qf-hint" style={{ marginTop: 4 }}>total {formatCurrency(calc.subtotal)}</div>}
+                      </div>
+                      <div>
+                        <label className="qf-lbl">Cantidad</label>
+                        <input type="number" className="qf-in" min={0} value={o.qty} onChange={(e) => setO({ qty: e.target.value })} />
+                      </div>
+                      <div>
+                        <label className="qf-lbl">Nos cuesta (c/u)</label>
+                        <input type="number" className="qf-in" min={0} value={o.cost} onChange={(e) => setO({ cost: e.target.value })} />
+                      </div>
+                      <div>
+                        <label className="qf-lbl">Le cobramos (c/u)</label>
+                        <input type="number" className="qf-in" min={0} placeholder="igual al costo" value={o.price} onChange={(e) => setO({ price: e.target.value })} />
+                      </div>
+                      <button className="qf-x" onClick={() => setOthers((prev) => prev.filter((_, idx) => idx !== i))} aria-label="Quitar"><X size={15} /></button>
+                    </div>
                   );
                 })}
-                <tr>
-                  <td><button className="pc-btn pc-btn--ghost pc-btn--sm" onClick={() => setOthers((prev) => [...prev, { concept: "", qty: "1", unit: "unidad", cost: "", price: "" }])}><Plus size={13} /> Otro concepto</button></td>
-                  <td colSpan={4}><b>Subtotal agregados</b></td>
-                  <td><b>{t ? formatCurrency(t.subtotalAgregados) : "—"}</b></td>
-                  <td />
-                </tr>
-              </tbody>
-            </table>
-          </div>
 
-          {/* PASO 4 */}
-          <div className="rc-card__title" style={{ ...sectionTitle, display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-            <span>Paso 4 · Packaging (se calcula solo; revisalo)</span>
-            <button className="pc-btn pc-btn--ghost pc-btn--sm" onClick={onOpenSettings}><Settings2 size={13} /> Configurar reglas</button>
-          </div>
-          <div style={stepHelp}>Sale de lo que cargaste arriba. Si querés otra cantidad, escribila en “Cantidad manual”.</div>
-          {preview && preview.packaging.length > 0 ? (
-            <div className="ps-tablewrap" style={{ marginBottom: 18 }}>
-              <table className="rc-table">
-                <thead><tr><th>Concepto</th><th>Cantidad</th><th>Cantidad manual</th><th>Costo unit.</th><th>Subtotal</th><th>Aviso</th></tr></thead>
-                <tbody>
-                  {preview.packaging.map((p, i) => {
-                    const meta = preview.packagingMeta[i];
-                    const key = meta?.ruleId ?? String(i);
-                    return (
-                      <tr key={key}>
-                        <td>{p.concept}</td>
-                        <td>{formatQuantity(p.quantity)} <span style={{ color: "var(--ha-text-3)", fontSize: 11 }}>{p.unit}</span></td>
-                        <td><input type="number" className="rc-finput" style={cell} min={0} placeholder={meta?.autoQuantity != null ? `auto: ${formatQuantity(meta.autoQuantity)}` : "auto"} value={packagingManual[key] ?? ""} onChange={(e) => setPackagingManual((prev) => ({ ...prev, [key]: e.target.value }))} /></td>
-                        <td>{formatCurrency(p.unitCost)}</td>
-                        <td>{formatCurrency(p.subtotal)}</td>
-                        <td style={{ fontSize: 12 }}>{meta?.missingCost ? "⚠️ falta el costo de un insumo" : ""}</td>
-                      </tr>
-                    );
-                  })}
-                  <tr><td colSpan={4}><b>Subtotal packaging</b></td><td><b>{t ? formatCurrency(t.subtotalPackaging) : "—"}</b></td><td /></tr>
-                </tbody>
-              </table>
-            </div>
-          ) : (
-            <div style={{ fontSize: 12, color: "var(--ha-text-3)", marginBottom: 18 }}>
-              {items.length === 0 ? "Aparece cuando cargues productos." : "No hay reglas de packaging configuradas."}
-            </div>
-          )}
+                <div className="qf-chips">
+                  {stdHidden.map((d) => (
+                    <button key={d.kind} className="qf-chip" onClick={() => addKind(d.kind)}>＋ {d.concept.replace(/ \(.*\)$/, "")}</button>
+                  ))}
+                  <button className="qf-chip" onClick={() => setOthers((prev) => [...prev, { concept: "", qty: "1", unit: "unidad", cost: "", price: "" }])}>＋ Otro</button>
+                </div>
+              </section>
 
-          {/* PASO 5 */}
-          <div className="rc-card__title" style={sectionTitle}>Paso 5 · Precio final</div>
-          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12, marginBottom: 12 }}>
-            <div className="ha-field">
-              <label className="ha-label">Descuento % (negativo = recargo)</label>
-              <input type="number" className="ha-input" step={1} min={-100} max={100} placeholder="0" value={discount} onChange={(e) => setDiscount(e.target.value)} />
-            </div>
-            <div className="ha-field">
-              <label className="ha-label">Precio final acordado (opcional: manda sobre el total calculado)</label>
-              <input type="number" className="ha-input" min={0} step={1000} placeholder={t ? `Calculado: ${formatCurrency(t.calculatedTotal)}` : ""} value={finalPrice} onChange={(e) => setFinalPrice(e.target.value)} />
-            </div>
-          </div>
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))", gap: 8, marginBottom: 18 }}>
-            <div className="rc-resrow"><span className="rc-resrow__n">Subtotal productos</span><span className="rc-resrow__v">{t ? formatCurrency(t.subtotalProductos) : "—"}</span></div>
-            <div className="rc-resrow"><span className="rc-resrow__n">Subtotal agregados y packaging</span><span className="rc-resrow__v">{t ? formatCurrency(t.subtotalAgregadosYPackaging) : "—"}</span></div>
-            <div className="rc-resrow"><span className="rc-resrow__n">Total calculado</span><span className="rc-resrow__v">{t ? formatCurrency(t.totalAntesDescuento) : "—"}</span></div>
-            <div className="rc-resrow"><span className="rc-resrow__n">Descuento aplicado</span><span className="rc-resrow__v">{t ? formatCurrency(t.descuentoAplicado) : "—"}</span></div>
-            <div className="rc-resrow"><span className="rc-resrow__n">Total con descuento</span><span className="rc-resrow__v">{t ? formatCurrency(t.calculatedTotal) : "—"}</span></div>
-            <div className="rc-resrow"><span className="rc-resrow__n"><b>TOTAL DEL PRESUPUESTO</b>{t && t.finalPriceOverride > 0 ? " (acordado)" : ""}</span><span className="rc-resrow__v"><b>{t ? formatCurrency(t.total) : "—"}</b></span></div>
-            <div className="rc-resrow"><span className="rc-resrow__n">Precio por persona</span><span className="rc-resrow__v">{t?.pricePerPerson != null ? formatCurrency(t.pricePerPerson) : "—"}</span></div>
-          </div>
+              {/* 4 · Packaging */}
+              <section className="qf-card">
+                <div className="qf-card__head">
+                  <div>
+                    <h3 className="qf-card__title"><span className="qf-num">4</span> Packaging (cajas, etiquetas, potes…)</h3>
+                    <p className="qf-sub">Se calcula solo según lo que cargaste. {t ? <>Hoy suma <b>{formatCurrency(t.subtotalPackaging)}</b>.</> : null}</p>
+                  </div>
+                  <button className="ha-btn ha-btn--secondary" style={{ height: 34 }} onClick={() => setShowPack((v) => !v)}>{showPack ? "Ocultar" : "Ver detalle"}</button>
+                </div>
+                {missingPackCost && (
+                  <div className="qf-warn--soft" style={{ fontSize: 13, marginBottom: 8 }}>
+                    ⚠️ Falta cargar el costo de algún insumo, así que el packaging puede estar costando menos de lo real.{" "}
+                    <button className="qf-chip" style={{ padding: "2px 10px" }} onClick={onOpenSettings}>Configurar packaging</button>
+                  </div>
+                )}
+                {showPack && preview && preview.packaging.length > 0 && (
+                  <table className="qf-table">
+                    <thead><tr><th>Qué</th><th>Cantidad</th><th>Otra cantidad</th><th>Costo c/u</th><th style={{ textAlign: "right" }}>Total</th></tr></thead>
+                    <tbody>
+                      {preview.packaging.map((p, i) => {
+                        const meta = preview.packagingMeta[i];
+                        const key = meta?.ruleId ?? String(i);
+                        return (
+                          <tr key={key}>
+                            <td>{p.concept}</td>
+                            <td>{formatQuantity(p.quantity)}</td>
+                            <td style={{ width: 130 }}><input type="number" className="qf-in" min={0} placeholder={meta?.autoQuantity != null ? `auto (${formatQuantity(meta.autoQuantity)})` : "auto"} value={packagingManual[key] ?? ""} onChange={(e) => setPackagingManual((prev) => ({ ...prev, [key]: e.target.value }))} /></td>
+                            <td>{formatCurrency(p.unitCost)}</td>
+                            <td style={{ textAlign: "right" }}>{formatCurrency(p.subtotal)}</td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                )}
+                {!preview && <div className="qf-hint">Aparece cuando cargues productos.</div>}
+                {!missingPackCost && (
+                  <div style={{ marginTop: 10 }}>
+                    <button className="qf-chip" onClick={onOpenSettings}><Settings2 size={12} style={{ verticalAlign: "-2px" }} /> Cambiar las reglas de packaging</button>
+                  </div>
+                )}
+              </section>
 
-          <div className="rc-card__title" style={sectionTitle}>¿Cuánto ganamos con este presupuesto?</div>
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))", gap: 8, marginBottom: 6 }}>
-            <div className="rc-resrow"><span className="rc-resrow__n">Costo de los productos</span><span className="rc-resrow__v">{t ? formatCurrency(t.costProductos) : "—"}</span></div>
-            <div className="rc-resrow"><span className="rc-resrow__n">Costo de agregados y packaging</span><span className="rc-resrow__v">{t ? formatCurrency(t.costAgregadosYPackaging) : "—"}</span></div>
-            <div className="rc-resrow"><span className="rc-resrow__n">Comisiones de cobro</span><span className="rc-resrow__v">{t ? formatCurrency(t.comisiones) : "—"}</span></div>
-            <div className="rc-resrow"><span className="rc-resrow__n"><b>COSTO TOTAL DEL EVENTO</b></span><span className="rc-resrow__v"><b>{t ? formatCurrency(t.costoTotal) : "—"}</b></span></div>
-            <div className="rc-resrow"><span className="rc-resrow__n"><b>GANANCIA ($)</b></span><span className="rc-resrow__v" style={{ color: statusColor }}><b>{t ? formatCurrency(t.ganancia) : "—"}</b></span></div>
-            <div className="rc-resrow"><span className="rc-resrow__n">Ganancia sobre costo</span><span className="rc-resrow__v" style={{ color: statusColor }}>{t ? pct(t.gananciaPct) : "—"}</span></div>
-          </div>
-          <div style={{ fontSize: 11, color: "var(--ha-text-3)", marginBottom: 18 }}>
-            El costo incluye materia prima, horas de producción y la parte de sueldos y costos fijos que le corresponde. Ganancia sobre costo: 35% significa que por cada $100 de costo se cobran $135.
-          </div>
+              {/* 5 · Precio final */}
+              <section className="qf-card">
+                <div className="qf-card__head">
+                  <div>
+                    <h3 className="qf-card__title"><span className="qf-num">5</span> Precio final</h3>
+                    <p className="qf-sub">Opcional: aplicá un descuento o acordá un precio redondo con el cliente.</p>
+                  </div>
+                </div>
+                <div className="qf-grid qf-grid--2">
+                  <div>
+                    <label className="qf-lbl">Descuento (%). En negativo es un recargo.</label>
+                    <input type="number" className="qf-in" step={1} min={-100} max={100} placeholder="0" value={discount} onChange={(e) => setDiscount(e.target.value)} />
+                  </div>
+                  <div>
+                    <label className="qf-lbl">Precio acordado con el cliente</label>
+                    <input type="number" className="qf-in" min={0} step={1000} placeholder={t ? `Calculado: ${formatCurrency(t.calculatedTotal)}` : "Se calcula solo"} value={finalPrice} onChange={(e) => setFinalPrice(e.target.value)} />
+                    <div className="qf-hint" style={{ marginTop: 4 }}>Si lo completás, es el total que se cobra, sin importar el cálculo.</div>
+                  </div>
+                </div>
+              </section>
 
-          {preview?.control && (
-            <>
-              <div className="rc-card__title" style={sectionTitle}>Control: sugerido vs cotizado ({preview.control.tierLabel})</div>
-              <div className="ps-tablewrap" style={{ marginBottom: 6 }}>
-                <table className="rc-table">
-                  <thead><tr><th>Ítem</th><th>Sugerido</th><th>Cotizado</th><th>Diferencia</th></tr></thead>
-                  <tbody>
-                    {preview.control.rows.map((r) => (
-                      <tr key={r.key}>
-                        <td>{r.label}</td>
-                        <td>{formatQuantity(r.suggested)} {r.unit}</td>
-                        <td>{formatQuantity(r.quoted)} {r.unit}</td>
-                        <td style={{ color: r.difference < 0 ? "var(--ha-red)" : undefined }}>{r.difference > 0 ? "+" : ""}{formatQuantity(r.difference)}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+              <details className="qf-card qf-details">
+                <summary>Datos del PDF para el cliente</summary>
+                <div style={{ marginTop: 14 }}>
+                  <div className="qf-grid" style={{ marginBottom: 12 }}>
+                    <div>
+                      <label className="qf-lbl">Nombre del menú</label>
+                      <input className="qf-in" placeholder="Ej: Menú Mixto" value={menuName} onChange={(e) => setMenuName(e.target.value)} />
+                    </div>
+                    <div>
+                      <label className="qf-lbl">Validez (días)</label>
+                      <input type="number" className="qf-in" min={1} step={1} value={validityDays} onChange={(e) => setValidityDays(e.target.value)} />
+                    </div>
+                    <div>
+                      <label className="qf-lbl">Seña (%)</label>
+                      <input type="number" className="qf-in" min={0} max={100} step={5} value={depositPct} onChange={(e) => setDepositPct(e.target.value)} />
+                    </div>
+                  </div>
+                  <label className="qf-lbl">Información general (una viñeta por línea)</label>
+                  <textarea className="qf-in" style={{ height: "auto", padding: 10 }} rows={5} value={infoLines} onChange={(e) => setInfoLines(e.target.value)} />
+                  <div className="qf-hint" style={{ marginTop: 4 }}>Podés usar {"{personas}"}, {"{validez}"} y {"{sena}"}: se reemplazan solos.</div>
+                </div>
+              </details>
+            </div>
+
+            {/* ───────── Resumen ───────── */}
+            <aside className="qf-summary">
+              <div className="qf-card" style={{ marginBottom: 0 }}>
+                <div className="qf-lbl">Total a cobrar</div>
+                <div className="qf-total">{t ? formatCurrency(t.total) : "—"}</div>
+                <div className="qf-hint" style={{ fontSize: 13, marginTop: 4 }}>
+                  {calculating ? "Calculando…" : t?.pricePerPerson != null ? `${formatCurrency(t.pricePerPerson)} por persona` : t ? "Cargá la cantidad de personas para ver el precio por persona" : "Cargá productos para ver el total"}
+                </div>
+
+                {t && (
+                  <div style={{ marginTop: 14 }}>
+                    <div className="qf-kv"><span>Productos</span><span>{formatCurrency(t.subtotalProductos)}</span></div>
+                    <div className="qf-kv"><span>Extras</span><span>{formatCurrency(t.subtotalAgregados)}</span></div>
+                    <div className="qf-kv"><span>Packaging</span><span>{formatCurrency(t.subtotalPackaging)}</span></div>
+                    {t.descuentoAplicado !== 0 && <div className="qf-kv"><span>{t.descuentoAplicado > 0 ? "Descuento" : "Recargo"}</span><span>{t.descuentoAplicado > 0 ? "−" : "+"}{formatCurrency(Math.abs(t.descuentoAplicado))}</span></div>}
+                    {t.finalPriceOverride > 0 && <div className="qf-kv"><span>Precio acordado</span><span>{formatCurrency(t.finalPriceOverride)}</span></div>}
+                  </div>
+                )}
+
+                <div className={`qf-profit ${profitClass}`}>
+                  {costKnown && t ? (
+                    <>
+                      <div className="qf-hint" style={{ marginBottom: 2 }}>{t.status === "PIERDE" ? "Con este precio perdés plata" : t.status === "BAJA" ? "Ganancia baja" : "Tu ganancia"}</div>
+                      <div className="qf-profit__big">{formatCurrency(t.ganancia)}</div>
+                      <div style={{ fontSize: 13, marginTop: 4 }}>
+                        Te cuesta {formatCurrency(t.costoTotal)} hacerlo, o sea ganás {pct(t.gananciaPct)} sobre el costo.
+                      </div>
+                      {t.comisiones > 0 && <div className="qf-hint" style={{ marginTop: 4 }}>Incluye {formatCurrency(t.comisiones)} de comisión de cobro.</div>}
+                    </>
+                  ) : t ? (
+                    <div style={{ fontSize: 13 }}>
+                      No se puede calcular la ganancia: falta el costo de <b>{productsMissingCost.join(", ") || "algún producto"}</b>. Cargalo en Recetas o Costos.
+                    </div>
+                  ) : (
+                    <div className="qf-hint">Acá vas a ver cuánto ganás.</div>
+                  )}
+                </div>
+
+                {preview?.control && (
+                  <details className="qf-details" style={{ marginTop: 14 }}>
+                    <summary>¿Alcanza para {people || "los invitados"} personas?</summary>
+                    <div style={{ marginTop: 8 }}>
+                      <div className="qf-hint" style={{ marginBottom: 6 }}>Tu referencia para {preview.control.tierLabel}.</div>
+                      {preview.control.rows.map((r) => (
+                        <div key={r.key} className="qf-kv" style={{ fontSize: 13 }}>
+                          <span>{r.label}</span>
+                          <span className={r.difference < 0 ? "qf-warn--soft" : ""}>{formatQuantity(r.quoted)} de {formatQuantity(r.suggested)} {r.unit}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </details>
+                )}
               </div>
-              <div style={{ fontSize: 11, color: "var(--ha-text-3)", marginBottom: 18 }}>
-                Ganancia sugerida para este tramo: {pct(preview.control.tier.profitPct)}. Las salsas cotizadas suman las de los productos y las del paso 3.
-              </div>
-            </>
-          )}
-
-          <div className="rc-card__title" style={sectionTitle}>Para el cliente (PDF / imagen)</div>
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: 12, marginBottom: 12 }}>
-            <div className="ha-field">
-              <label className="ha-label">Nombre del menú</label>
-              <input className="ha-input" placeholder="Ej: Menú Mixto" value={menuName} onChange={(e) => setMenuName(e.target.value)} />
-            </div>
-            <div className="ha-field">
-              <label className="ha-label">Validez (días)</label>
-              <input type="number" className="ha-input" min={1} step={1} value={validityDays} onChange={(e) => setValidityDays(e.target.value)} />
-            </div>
-            <div className="ha-field">
-              <label className="ha-label">Seña (%)</label>
-              <input type="number" className="ha-input" min={0} max={100} step={5} value={depositPct} onChange={(e) => setDepositPct(e.target.value)} />
-            </div>
-          </div>
-          <div className="ha-field">
-            <label className="ha-label">Información general (una viñeta por línea)</label>
-            <textarea className="ha-input" rows={5} value={infoLines} onChange={(e) => setInfoLines(e.target.value)} />
-            <span style={{ fontSize: 12, color: "var(--ha-text-3)" }}>Podés usar {"{personas}"}, {"{validez}"} y {"{sena}"}: se reemplazan solos con los datos del presupuesto.</span>
+            </aside>
           </div>
         </div>
 
         <div className="ha-modal__foot">
           <button className="ha-btn ha-btn--secondary" onClick={onClose}>Cancelar</button>
           <button className="ha-btn ha-btn--primary" onClick={() => void handleSubmit()} disabled={submitting || calculating}>
-            {submitting ? "Guardando…" : "Guardar"}
+            {submitting ? "Guardando…" : "Guardar presupuesto"}
           </button>
         </div>
       </div>

@@ -358,7 +358,7 @@ export default function ManualPage() {
               <li><b>Paso 1 · Datos del evento:</b> cliente, fecha, personas, tipo de evento, <span className="mn-ui">Canal de venta</span> y, si querés, un <span className="mn-ui">% extra sobre el precio del canal</span>.</li>
               <li><b>Paso 2 · Productos:</b> elegí producto y cantidad. El precio sale solo (precio del canal + % extra); para otro precio escribilo en <span className="mn-ui">Precio manual</span>. Cada línea muestra su costo, su ganancia y un aviso si el precio queda debajo del costo.</li>
               <li><b>Paso 3 · Agregados:</b> transporte, salsas, tabla de regalo, personal, horas extra, horas del equipo (no se cobran) y otros. Si no ponés precio, se cobra al costo.</li>
-              <li><b>Paso 4 · Packaging:</b> se calcula solo según lo que cargaste (cajas, etiquetas, aluminio, potes). Podés pisar una cantidad. Las reglas se configuran en <span className="mn-ui">Packaging y sugeridos</span>.</li>
+              <li><b>Paso 4 · Packaging:</b> se calcula solo según lo que cargaste (cajas, etiquetas, aluminio, potes). Podés pisar una cantidad. Se configura en <span className="mn-ui">Configurar packaging</span>.</li>
               <li><b>Paso 5 · Precio final:</b> <span className="mn-ui">Descuento %</span> (en negativo es un recargo) o un <span className="mn-ui">Precio final acordado</span> que manda sobre el total calculado. Después mirá la ganancia y el control sugerido vs cotizado, y tocá <span className="mn-ui">Guardar</span>.</li>
             </ol>
             <div className="mn-example">

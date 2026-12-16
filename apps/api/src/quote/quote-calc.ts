@@ -151,7 +151,9 @@ export interface CalcTotals {
   ganancia: number;
   /** F67 */
   gananciaPct: number;
-  /** F68 */
+  /** false si alguna línea de producto no tiene costo: la ganancia no es real y no se muestra. */
+  costComplete: boolean;
+  /** F68 (vacío si falta el costo de algún producto) */
   status: QuoteStatus;
   statusText: string;
 }
@@ -237,8 +239,9 @@ export function computeQuote(input: CalcInput): QuoteComputation {
   const ganancia = total - costoTotal; // F66
   const gananciaPct = costoTotal === 0 ? 0 : ganancia / costoTotal; // F67
 
+  const costComplete = lines.length > 0 && lines.every((l) => (l.unitCost ?? 0) > 0);
   let status: QuoteStatus;
-  if (total === 0) status = "";
+  if (total === 0 || !costComplete) status = "";
   else if (ganancia < 0) status = "PIERDE";
   else if (gananciaPct < MARGIN_WARNING_THRESHOLD) status = "BAJA";
   else status = "OK";
@@ -264,6 +267,7 @@ export function computeQuote(input: CalcInput): QuoteComputation {
       costoTotal,
       ganancia,
       gananciaPct,
+      costComplete,
       status,
       statusText: QUOTE_STATUS_TEXT[status],
     },
