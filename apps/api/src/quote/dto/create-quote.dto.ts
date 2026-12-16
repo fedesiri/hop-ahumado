@@ -1,9 +1,11 @@
 import { Type } from "class-transformer";
 import {
+  ArrayMaxSize,
   IsArray,
   IsDateString,
   IsInt,
   IsNumber,
+  IsObject,
   IsOptional,
   IsIn,
   IsString,
@@ -13,6 +15,8 @@ import {
   Min,
   ValidateNested,
 } from "class-validator";
+import { PRICE_LIST_TYPES, type PriceListType } from "../../common/price-list-type";
+import { QuoteExtraDto } from "./quote-extra.dto";
 import { QuoteItemDto } from "./quote-item.dto";
 
 export class CreateQuoteDto {
@@ -40,36 +44,37 @@ export class CreateQuoteDto {
   @Min(1)
   peopleCount?: number;
 
+  /** Canal de venta del presupuesto: define el precio de carta de cada producto. */
+  @IsOptional()
+  @IsIn(PRICE_LIST_TYPES, { message: `channel debe ser uno de: ${PRICE_LIST_TYPES.join(", ")}` })
+  channel?: PriceListType;
+
+  /** Recargo sobre el precio de carta del canal, como fracción (0.15 = +15%). */
   @IsOptional()
   @IsNumber()
-  @Min(0)
-  @Max(1, { message: "discountPct debe expresarse como fracción entre 0 y 1" })
+  @Min(-1)
+  @Max(5)
+  extraPct?: number;
+
+  /** Descuento como fracción; negativo = recargo. */
+  @IsOptional()
+  @IsNumber()
+  @Min(-1, { message: "discountPct debe ser una fracción entre -1 y 1 (negativo = recargo)" })
+  @Max(1, { message: "discountPct debe ser una fracción entre -1 y 1 (negativo = recargo)" })
   discountPct?: number;
 
+  /** Agregados del paso 3 (transporte, salsas, tabla de regalo, personal, horas, otros). */
   @IsOptional()
-  @IsNumber()
-  @Min(0)
-  extraTransport?: number;
+  @IsArray()
+  @ArrayMaxSize(40)
+  @ValidateNested({ each: true })
+  @Type(() => QuoteExtraDto)
+  extras?: QuoteExtraDto[];
 
+  /** Cantidades manuales de packaging por regla: { [reglaId]: cantidad }. Sin clave = automático. */
   @IsOptional()
-  @IsNumber()
-  @Min(0)
-  extraPackaging?: number;
-
-  @IsOptional()
-  @IsNumber()
-  @Min(0)
-  extraStaff?: number;
-
-  @IsOptional()
-  @IsNumber()
-  @Min(0)
-  extraOvertime?: number;
-
-  @IsOptional()
-  @IsNumber()
-  @Min(0)
-  extraOther?: number;
+  @IsObject()
+  packagingManual?: Record<string, number>;
 
   @IsOptional()
   @IsIn(["EVENTO"], { message: "docType debe ser: EVENTO" })
