@@ -225,7 +225,7 @@ function OrderEditPageContent({ id }: { id: string }) {
       await apiClient.updateOrder(id, {
         customerId: customerId ?? undefined,
         userId: order.userId ?? user?.id ?? undefined,
-        deliveryDate: deliveryDate ? new Date(deliveryDate).toISOString() : (order.deliveryDate ? new Date(order.deliveryDate).toISOString() : undefined),
+        deliveryDate: deliveryDate ? new Date(deliveryDate + "T00:00:00").toISOString() : (order.deliveryDate ? new Date(order.deliveryDate).toISOString() : undefined),
         deliveredAt: deliveredAt ? new Date(deliveredAt).toISOString() : null,
         fulfillmentLocationId: fulfillmentLocationId ?? undefined,
         total,
