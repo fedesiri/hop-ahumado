@@ -1,5 +1,6 @@
 "use client";
 
+import { SuggestedOrderCard } from "@/components/crm/suggested-order-card";
 import { OrderDetailView } from "@/components/orders/order-detail-view";
 import { apiClient } from "@/lib/api-client";
 import {
@@ -680,6 +681,11 @@ export default function CrmCustomerDetailPage() {
       {/* Tab: Pedidos */}
       {activeTab === "orders" && (
         <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+          {/* Pedido sugerido según el historial */}
+          {!ordersLoading && detail?.customer?.id && selectedLineId && (
+            <SuggestedOrderCard orders={orders} customerId={detail.customer.id} businessLineId={selectedLineId} />
+          )}
+
           {/* KPIs */}
           <div style={{ padding: 16, borderRadius: 12, background: "var(--ha-bg-card)", border: "1px solid var(--ha-border)" }}>
             <div style={{ display: "flex", flexWrap: "wrap", gap: 10, marginBottom: 14, alignItems: "center" }}>
